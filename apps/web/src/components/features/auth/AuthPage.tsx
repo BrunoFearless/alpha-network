@@ -99,8 +99,12 @@ export default function AuthPage({ initialMode = 'login' }: Props) {
     const finalUsername = username || `${firstName}${lastName}`.toLowerCase().replace(/\s+/g, '');
     if (!finalUsername) { setError('Preenche o username.'); return; }
     try {
+      const fullName = `${firstName} ${lastName}`.trim();
+      if (fullName) {
+        try { sessionStorage.setItem('alpha_onboarding_draft_name', fullName); } catch {}
+      }
       await register(email, password, finalUsername);
-      router.push('/main');
+      router.push('/main?onboarding=1');
     } catch (err: any) {
       setError(err.message ?? 'Erro ao criar conta.');
     }

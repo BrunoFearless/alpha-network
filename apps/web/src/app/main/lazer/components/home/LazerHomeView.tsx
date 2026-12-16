@@ -18,6 +18,7 @@ import { AestheticCaptureModal } from '../modals/AestheticCaptureModal';
 import { YoutubeEmbed, extractYoutubeId } from '@/components/ui/YoutubeEmbed';
 import { MangaBurstCanvas, ElementalPicker, ElementalType, ELEMENTAL_REACTIONS } from '@/components/ui/MangaBurstVFX';
 import { PostFrameRenderer, parsePostMetadata } from './PostFrameStyles';
+import { DiscussionThreadModal } from '../community/DiscussionThreadModal';
 
 // ─── Icons ───────────────────────────────────────────────────────────────────
 const IconComment = () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>;
@@ -1082,12 +1083,6 @@ const WATCHING_NOW = [
   { title: 'Blue Lock', ep: 'EP 16', genre: 'Desporto', emoji: '⚽' },
 ];
 
-const HOT_DISCUSSIONS = [
-  { title: 'O melhor final do ano?', replies: 142, heat: 98 },
-  { title: 'Personagem mais odiada', replies: 89, heat: 76 },
-  { title: 'Arc favorito de Frieren', replies: 67, heat: 54 },
-];
-
 function TrendingWidget({ c, isLight, textPrimary, textSecondary, borderCol, cardBg, onTagClick, onVerTodas }: {
   c: string; isLight: boolean; textPrimary: string; textSecondary: string; borderCol: string; cardBg: string;
   onTagClick: (tag: string) => void;
@@ -1240,31 +1235,55 @@ function WatchingWidget({ c, isLight, textPrimary, textSecondary, borderCol, car
   );
 }
 
-function HotDiscussionsWidget({ c, isLight, textPrimary, textSecondary, borderCol, cardBg, onDiscussionClick }: any) {
+function HotDiscussionsWidget({ c, discussions, onOpenThread, onVerTodos }: any) {
   return (
     <div className="rounded-[2.2rem] p-5 bg-white/[0.03] hover:bg-white/[0.06] border border-white/10 hover:border-white/20 backdrop-blur-2xl transition-all shadow-xl">
       <div className="flex items-center gap-2 mb-3.5">
-        <div className="w-7 h-7 rounded-xl bg-orange-500/10 text-orange-400 flex items-center justify-center border border-orange-500/20">
+        <div className="w-7 h-7 rounded-xl bg-amber-500/10 text-amber-400 flex items-center justify-center border border-amber-500/20">
           <IconMessageSquare />
         </div>
-        <h3 className="text-xs font-black uppercase tracking-wider text-white">Hot Discussions</h3>
-      </div>
-      <div className="flex flex-col gap-2">
-        {HOT_DISCUSSIONS.map((d, i) => (
-          <button key={i} onClick={() => onDiscussionClick(d.title)}
-            className="flex flex-col w-full bg-white/[0.02] hover:bg-white/[0.08] border border-white/5 hover:border-white/15 rounded-2xl p-2.5 transition-all text-left cursor-pointer group"
+        <h3 className="text-xs font-black uppercase tracking-wider text-white">Debates Quentes</h3>
+        {onVerTodos && (
+          <button
+            onClick={onVerTodos}
+            className="ml-auto text-[10px] font-black uppercase tracking-widest bg-transparent border-none cursor-pointer hover:underline"
+            style={{ color: c }}
           >
-            <p className="text-xs font-black text-white group-hover:text-amber-300 transition-colors mb-1.5">{d.title}</p>
-            <div className="flex items-center gap-3">
-              <span className="text-[10px] text-white/50">{d.replies} respostas</span>
-              <div className="flex-1 h-1 rounded-full overflow-hidden bg-white/10">
-                <div className="h-full rounded-full" style={{ width: `${d.heat}%`, background: `linear-gradient(90deg, ${c}, #f97316)` }} />
-              </div>
-              <span className="text-[10px] font-black text-orange-400">🔥{d.heat}</span>
-            </div>
+            Ver todos
           </button>
-        ))}
+        )}
       </div>
+      {!discussions || discussions.length === 0 ? (
+        <p className="text-[11px] text-center py-4 italic text-white/40">Ainda sem debates em destaque.</p>
+      ) : (
+        <div className="flex flex-col gap-2">
+          {discussions.slice(0, 4).map((d: any) => {
+            const title = (d.content || '').split('\n')[0];
+            const score = typeof d.score === 'number' ? d.score : (d._count?.reactions ?? 0);
+            const replies = d._count?.comments ?? 0;
+            return (
+              <button
+                key={d.id}
+                onClick={() => onOpenThread(d.id)}
+                className="flex flex-col w-full bg-white/[0.02] hover:bg-white/[0.08] border border-white/5 hover:border-white/15 rounded-2xl p-2.5 transition-all text-left cursor-pointer group"
+              >
+                <div className="flex items-center gap-1.5 mb-1">
+                  <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-white/10 text-white/75 truncate max-w-[140px]">
+                    {d.community ? `${d.community.iconEmoji || '🌐'} c/${d.community.name}${!d.community.isPublic ? ' 🔒' : ''}` : '🪐 Rede Pública'}
+                  </span>
+                </div>
+                <p className="text-xs font-black text-white group-hover:text-amber-300 transition-colors mb-1.5 line-clamp-2">
+                  {title}
+                </p>
+                <div className="flex items-center justify-between text-[10px] text-white/50 font-bold">
+                  <span>💬 {replies} {replies === 1 ? 'resposta' : 'respostas'}</span>
+                  <span className="text-emerald-400">▲ {score}</span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -2381,7 +2400,7 @@ export function LazerHomeView({ user, onProfileClick, onCommunityClick, initialP
   const {
     feedPosts, createPost, editPost, fetchComments, comments,
     fetchFriends, fetchMyCommunities, fetchExploreCommunities,
-    trendingTropes, fetchTrendingTropes, exploreCommunities,
+    trendingTropes, fetchTrendingTropes, trendingDiscussions, fetchTrendingDiscussions, votePost, exploreCommunities,
     watchingNow, fetchWatchingNow, submitCheckIn, isFriend, myCommunities
   } = useLazerStore();
   const { currentTrack, isPlaying } = useMusicStore();
@@ -2403,6 +2422,8 @@ export function LazerHomeView({ user, onProfileClick, onCommunityClick, initialP
   const [activeDiscussion, setActiveDiscussion] = useState<string | null>(null);
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [showTropesModal, setShowTropesModal] = useState(false);
+  const [tropesModalSection, setTropesModalSection] = useState<'tropes' | 'debates'>('tropes');
+  const [openDebateId, setOpenDebateId] = useState<string | null>(null);
   const [showAdvancedModal, setShowAdvancedModal] = useState(false);
   const [editingPost, setEditingPost] = useState<any | null>(null);
   const [capturingPost, setCapturingPost] = useState<any | null>(null);
@@ -2426,6 +2447,7 @@ export function LazerHomeView({ user, onProfileClick, onCommunityClick, initialP
     fetchMyCommunities();
     fetchExploreCommunities();
     fetchTrendingTropes();
+    fetchTrendingDiscussions(undefined, 20);
     fetchWatchingNow();
   }, []);
 
@@ -2514,7 +2536,7 @@ export function LazerHomeView({ user, onProfileClick, onCommunityClick, initialP
         );
         if (!hasMedia) return false;
       } else if (activeTab === 'Discussions') {
-        if ((p._count?.comments || 0) === 0) return false;
+        if ((p._count?.comments || 0) === 0 && !p.communityId) return false;
       } else if (activeTab !== 'For You') {
         const tabMap: Record<string, string> = { 'Anime': 'anime', 'Manga': 'manga' };
         if (tabMap[activeTab]) {
@@ -2523,6 +2545,11 @@ export function LazerHomeView({ user, onProfileClick, onCommunityClick, initialP
         }
       }
       return true;
+    }).sort((a, b) => {
+      if (activeTab !== 'Discussions') return 0;
+      const engA = (a.score ?? a._count?.reactions ?? 0) + (a._count?.comments ?? 0) * 2;
+      const engB = (b.score ?? b._count?.reactions ?? 0) + (b._count?.comments ?? 0) * 2;
+      return engB - engA;
     });
   }, [feedPosts, searchQuery, activeTag, activeTab, isFriend, authUser?.id]);
 
@@ -2563,10 +2590,30 @@ export function LazerHomeView({ user, onProfileClick, onCommunityClick, initialP
           <TropesModal
             c={c}
             isLight={isLight}
+            initialSection={tropesModalSection}
             onClose={() => setShowTropesModal(false)}
             onTropeClick={(t) => { setActiveTag(t); setActiveTab(''); setShowTropesModal(false); }}
+            onCommunityClick={(cid) => onCommunityClick?.(cid)}
+            onProfileClick={onProfileClick}
           />
         )}
+
+        <DiscussionThreadModal
+          post={
+            openDebateId
+              ? trendingDiscussions.find((p) => p.id === openDebateId) ||
+                feedPosts.find((p) => p.id === openDebateId) ||
+                null
+              : null
+          }
+          onClose={() => setOpenDebateId(null)}
+          onVote={(id, vt) => votePost(id, vt)}
+          onProfileClick={onProfileClick}
+          onCommunityClick={(cid) => onCommunityClick?.(cid)}
+          onTropeClick={(t) => { setActiveTag(t); setActiveTab(''); setOpenDebateId(null); }}
+          accentColor={c}
+          isLight={isLight}
+        />
 
         {(showAdvancedModal || editingPost || forkingPost) && (
           <AdvancedPostModal
@@ -3067,6 +3114,110 @@ export function LazerHomeView({ user, onProfileClick, onCommunityClick, initialP
                 </div>
               )}
 
+              {/* ── Dedicated Compact Hot Discussions Feed inside Lazer ── */}
+              {(activeTab === 'For You' || activeTab === 'Discussions') && !searchQuery && !activeTag && trendingDiscussions.length > 0 && (
+                <section className="rounded-[2.2rem] p-4 sm:p-5 bg-white/[0.03] border border-white/15 backdrop-blur-2xl shadow-xl flex flex-col gap-3.5">
+                  <div className="flex items-center justify-between gap-2 px-1">
+                    <div className="flex items-center gap-2">
+                      <span className="w-7 h-7 rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/25 flex items-center justify-center text-xs">
+                        🔥
+                      </span>
+                      <div>
+                        <h3 className="text-xs sm:text-sm font-black text-white tracking-tight leading-none">
+                          Debates Quentes na Rede &amp; Guildas
+                        </h3>
+                        <p className="text-[10px] text-white/45 font-semibold mt-0.5">
+                          Discussões em alta públicas e das tuas comunidades
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTropesModalSection('debates');
+                        setShowTropesModal(true);
+                      }}
+                      className="text-[11px] font-black uppercase tracking-wider bg-transparent border-none cursor-pointer hover:underline shrink-0"
+                      style={{ color: c }}
+                    >
+                      Ver todos →
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {trendingDiscussions.slice(0, 3).map((d) => {
+                      const title = (d.content || '').split('\n')[0];
+                      const myVote = d.myVote ?? (d.isLiked ? 'upvote' : null);
+                      const score = typeof d.score === 'number' ? d.score : (d.upvotes ?? d._count?.reactions ?? 0) - (d.downvotes ?? 0);
+                      const replies = comments[d.id]?.length ?? d._count?.comments ?? 0;
+
+                      return (
+                        <div
+                          key={`hot-${d.id}`}
+                          onClick={() => setOpenDebateId(d.id)}
+                          className="rounded-2xl p-3 bg-white/[0.03] hover:bg-white/[0.08] border border-white/10 hover:border-white/25 transition-all cursor-pointer flex flex-col justify-between gap-2.5 group"
+                        >
+                          <div>
+                            <div className="flex items-center justify-between gap-1.5 mb-1.5">
+                              <span className="px-2 py-0.5 rounded-full bg-white/10 text-[9px] font-black text-white/80 truncate max-w-[140px]">
+                                {d.community
+                                  ? `${d.community.iconEmoji || '🌐'} c/${d.community.name}${!d.community.isPublic ? ' 🔒' : ''}`
+                                  : '🪐 Rede Pública'}
+                              </span>
+                            </div>
+                            <h4 className="text-xs font-black text-white group-hover:text-amber-300 transition-colors line-clamp-2 leading-snug">
+                              <EmojiRenderer content={title} emojiSize={14} />
+                            </h4>
+                          </div>
+
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="flex items-center justify-between pt-2 border-t border-white/[0.06] text-[10px] font-bold text-white/60"
+                          >
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => votePost(d.id, 'upvote')}
+                                className={`px-1.5 py-0.5 rounded-md border cursor-pointer transition-colors ${
+                                  myVote === 'upvote'
+                                    ? 'bg-emerald-500 text-black border-transparent font-black'
+                                    : 'bg-white/5 border-white/10 text-white/60 hover:text-white'
+                                }`}
+                                title="Upvote"
+                              >
+                                ▲
+                              </button>
+                              <span className="px-1 font-black text-white tabular-nums">{score}</span>
+                              <button
+                                type="button"
+                                onClick={() => votePost(d.id, 'downvote')}
+                                className={`px-1.5 py-0.5 rounded-md border cursor-pointer transition-colors ${
+                                  myVote === 'downvote'
+                                    ? 'bg-rose-500 text-white border-transparent font-black'
+                                    : 'bg-white/5 border-white/10 text-white/60 hover:text-white'
+                                }`}
+                                title="Downvote"
+                              >
+                                ▼
+                              </button>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => setOpenDebateId(d.id)}
+                              className="bg-transparent border-none text-white/60 hover:text-white cursor-pointer font-bold"
+                            >
+                              💬 {replies}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
               {/* ── Posts Stream ── */}
               <div className="flex flex-col gap-5">
                 {displayPosts.length === 0 ? (
@@ -3158,14 +3309,24 @@ export function LazerHomeView({ user, onProfileClick, onCommunityClick, initialP
                 c={c} isLight={isLight} textPrimary={textPrimary} textSecondary={textSecondary}
                 borderCol={borderCol} cardBg={cardBg}
                 onTagClick={(tag) => { setActiveTag(tag); setActiveTab(''); }}
-                onVerTodas={() => setShowTropesModal(true)} />
+                onVerTodas={() => {
+                  setTropesModalSection('tropes');
+                  setShowTropesModal(true);
+                }} />
 
               {/* Watching Now Radar */}
               <WatchingWidget c={c} isLight={isLight} textPrimary={textPrimary} textSecondary={textSecondary} borderCol={borderCol} cardBg={cardBg} watchingNow={watchingNow} onSubmitCheckIn={submitCheckIn} />
 
               {/* Hot Discussions */}
-              <HotDiscussionsWidget c={c} isLight={isLight} textPrimary={textPrimary} textSecondary={textSecondary} borderCol={borderCol} cardBg={cardBg}
-                onDiscussionClick={(title: string) => setActiveDiscussion(title)} />
+              <HotDiscussionsWidget
+                c={c}
+                discussions={trendingDiscussions}
+                onOpenThread={(id: string) => setOpenDebateId(id)}
+                onVerTodos={() => {
+                  setTropesModalSection('debates');
+                  setShowTropesModal(true);
+                }}
+              />
 
               {/* Active Now Radar */}
               <ActiveNowWidget c={c} isLight={isLight} textPrimary={textPrimary} textSecondary={textSecondary} borderCol={borderCol} cardBg={cardBg}

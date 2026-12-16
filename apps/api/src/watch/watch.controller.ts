@@ -1,7 +1,7 @@
 import {
-  Controller, Get, Post, Delete, Param, Query, Body,
+  Controller, Get, Post, Patch, Delete, Param, Query, Body,
   UseGuards, UseInterceptors, UploadedFiles, BadRequestException,
-  HttpCode, HttpStatus, Request,
+  HttpCode, HttpStatus,
 } from '@nestjs/common';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { WatchService } from './watch.service';
@@ -97,8 +97,26 @@ export class WatchController {
 
   @Post('videos/:id/view')
   @HttpCode(HttpStatus.OK)
-  async incrementView(@Param('id') id: string, @Query('userId') userId?: string) {
-    return this.watchService.incrementView(id, userId);
+  async incrementView(
+    @Param('id') id: string,
+    @Query('userId') userId?: string,
+    @Body() body?: { duration?: number },
+  ) {
+    return this.watchService.incrementView(id, userId, body?.duration);
+  }
+
+  /** PATCH /api/v1/watch/videos/:id/duration — heals existing 0-duration videos client-side */
+  @Patch('videos/:id/duration')
+  @HttpCode(HttpStatus.OK)
+  async updateVideoDuration(
+    @Param('id') id: string,
+    @Body() body: { duration: number },
+  ) {
+    if (!body?.duration || isNaN(body.duration) || body.duration <= 0) {
+      return { success: false, message: 'Invalid duration' };
+    }
+    const updated = await this.watchService.updateDuration(id, body.duration);
+    return { success: true, data: updated };
   }
 
   @Post('videos/:id/like')
@@ -146,7 +164,7 @@ export class WatchController {
     return { success: true };
   }
 
-  @Post('videos/:id') // Patch behavior via POST for easier handling or use PATCH
+  @Post('videos/:id') // Patch behavior via POST for easier handling
   @UseGuards(JwtAuthGuard)
   async updateVideo(
     @Param('id') id: string,

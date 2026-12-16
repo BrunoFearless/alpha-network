@@ -102,6 +102,35 @@ export class MusicController {
     return this.musicService.deleteTrack(id, user.id);
   }
 
+  /** Update track details or cover */
+  @Patch('tracks/:id')
+  @UseGuards(JwtAuthGuard)
+  @UseInterceptors(FileInterceptor('cover'))
+  async updateTrack(
+    @Param('id') id: string,
+    @CurrentUser() user: { id: string },
+    @UploadedFile() cover: Express.Multer.File,
+    @Body() body: { title?: string; artist?: string; album?: string; genre?: string; lyrics?: string },
+  ) {
+    let coverUrl: string | undefined;
+    if (cover) {
+      coverUrl = this.musicService.saveCoverUpload(user.id, cover);
+    }
+    let parsedLyrics: any;
+    if (body.lyrics) {
+      try { parsedLyrics = JSON.parse(body.lyrics); } catch { parsedLyrics = body.lyrics; }
+    }
+    const track = await this.musicService.updateTrack(id, user.id, {
+      title: body.title,
+      artist: body.artist,
+      album: body.album,
+      genre: body.genre,
+      coverUrl,
+      lyrics: parsedLyrics,
+    });
+    return { success: true, data: track };
+  }
+
   // ── LIKES ────────────────────────────────────────────────
 
   @Post('tracks/:id/like')
@@ -209,5 +238,39 @@ export class MusicController {
   async deletePlaylist(@Param('id') id: string, @CurrentUser() user: { id: string }) {
     await this.musicService.deletePlaylist(id, user.id);
     return { success: true };
+  }
+
+  // ── ARTISTS ──────────────────────────────────────────────────────────────
+
+  /** Register or update an artist */
+  @Post('artists')
+  @UseGuards(JwtAuthGuard)
+  @UseInterceptors(FileInterceptor('avatar'))
+  async registerArtist(
+    @CurrentUser() user: { id: string },
+    @UploadedFile() avatar: Express.Multer.File,
+    @Body() body: { name: string; genre?: string; bio?: string },
+  ) {
+    if (!body.name || !body.name.trim()) {
+      throw new BadRequestException('Artist name is required');
+    }
+    let avatarUrl: string | undefined;
+    if (avatar) {
+      avatarUrl = this.musicService.saveArtistAvatarUpload(avatar);
+    }
+    const artist = this.musicService.saveArtist({
+      name: body.name.trim(),
+      avatarUrl,
+      genre: body.genre,
+      bio: body.bio,
+    });
+    return { success: true, data: artist };
+  }
+
+  /** Get registered artists */
+  @Get('artists')
+  async getArtists() {
+    const artists = this.musicService.getRegisteredArtists();
+    return { success: true, data: artists };
   }
 }

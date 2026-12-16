@@ -5,6 +5,8 @@ import { useWatchStore, Video } from '@/store/watch.store';
 import { useAuthStore } from '@/store/auth.store';
 import { AlphaVideoPlayer } from '@/app/main/lazer/components/watch/AlphaVideoPlayer';
 import { resolveUrl } from '@/lib/api';
+import { VisionVideoCard, VisionShortCard } from './VisionVideoCard';
+import { WatchChannelProfile } from './WatchChannelProfile';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -342,32 +344,6 @@ const DEMO_CINEMA_VIDEOS: Video[] = [
   },
 ];
 
-// Helper formatting functions
-function fmtDuration(s: number) {
-  if (!s || isNaN(s)) return '0:00';
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const sec = Math.floor(s % 60);
-  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
-  return `${m}:${String(sec).padStart(2, '0')}`;
-}
-
-function fmtViews(n: number) {
-  if (!n) return '0';
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return String(n);
-}
-
-function timeAgo(dateStr: string) {
-  const diff = (Date.now() - new Date(dateStr).getTime()) / 1000;
-  if (diff < 60) return 'agora';
-  if (diff < 3600) return `${Math.floor(diff / 60)}m atrás`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h atrás`;
-  if (diff < 2592000) return `${Math.floor(diff / 86400)}d atrás`;
-  return `${Math.floor(diff / 2592000)}mês atrás`;
-}
-
 const glassInput =
   'w-full px-5 py-3.5 bg-white/[0.06] hover:bg-white/[0.09] focus:bg-white/[0.12] border border-white/15 rounded-2xl text-white text-sm placeholder-white/30 focus:outline-none focus:border-[#ef4444]/60 transition-all shadow-inner';
 
@@ -375,6 +351,7 @@ const glassInput =
 function UploadModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: () => void }) {
   const { accessToken } = useAuthStore();
   const [uploading, setUploading] = useState(false);
+  const [detectedDuration, setDetectedDuration] = useState<number>(0);
   const [state, setState] = useState({
     videoFile: null as File | null,
     thumbnailFile: null as File | null,
@@ -399,6 +376,23 @@ function UploadModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const handleVideoFileChange = (file: File | null) => {
+    setState((s) => ({ ...s, videoFile: file }));
+    setDetectedDuration(0);
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    const v = document.createElement('video');
+    v.preload = 'metadata';
+    v.src = url;
+    v.onloadedmetadata = () => {
+      if (v.duration && isFinite(v.duration) && v.duration > 0) {
+        setDetectedDuration(Math.round(v.duration));
+      }
+      URL.revokeObjectURL(url);
+    };
+    v.onerror = () => URL.revokeObjectURL(url);
+  };
+
   const handleUpload = async () => {
     if (!state.videoFile || !state.title || !accessToken) return;
     setUploading(true);
@@ -410,6 +404,7 @@ function UploadModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
       if (state.description) fd.append('description', state.description);
       fd.append('category', state.category);
       fd.append('format', state.format);
+      if (detectedDuration > 0) fd.append('duration', String(detectedDuration));
       if (state.tags) fd.append('tags', state.tags);
 
       const res = await fetch(`${API}/api/v1/watch/videos`, {
@@ -483,7 +478,7 @@ function UploadModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
                 {state.videoFile ? state.videoFile.name : 'Selecionar arquivo de vídeo (MP4, WebM, MOV)'}
               </p>
             </div>
-            <input ref={videoInputRef} type="file" accept="video/*" className="hidden" onChange={(e) => setState((s) => ({ ...s, videoFile: e.target.files?.[0] || null }))} />
+            <input ref={videoInputRef} type="file" accept="video/*" className="hidden" onChange={(e) => handleVideoFileChange(e.target.files?.[0] || null)} />
 
             {/* Thumbnail */}
             <div
@@ -710,6 +705,13 @@ export function LazerWatchView({
   const [editingVideo, setEditingVideo] = useState<Video | null>(null);
   const [localSearch, setLocalSearch] = useState('');
   const [spotlightIndex, setSpotlightIndex] = useState(0);
+  const [spotlightMuted, setSpotlightMuted] = useState(true);
+  const [selectedAuthor, setSelectedAuthor] = useState<{
+    id: string;
+    name?: string;
+    username?: string;
+    avatarUrl?: string;
+  } | null>(null);
   const [savedVideoIds, setSavedVideoIds] = useState<Set<string>>(new Set());
   const [activeTab, setActiveTab] = useState<'all' | 'shorts' | 'saved' | 'trending'>('all');
 
@@ -723,6 +725,7 @@ export function LazerWatchView({
 
   const handleSearch = (q: string) => {
     setLocalSearch(q);
+    if (q.trim()) setSelectedAuthor(null);
     clearTimeout(searchTimeout.current);
     searchTimeout.current = setTimeout(() => {
       setSearchQuery(q);
@@ -806,16 +809,30 @@ export function LazerWatchView({
     return filteredVideos.filter((v) => v.format !== 'vertical');
   }, [filteredVideos, activeTab]);
 
-  // Current Hero Spotlight
-  const activeSpotlight = DEMO_SPOTLIGHTS[spotlightIndex] || DEMO_SPOTLIGHTS[0];
+  // Top 10 Mais Vistos (for the ranking sidebar)
+  const topViewedVideos = useMemo(() => {
+    return [...allVideos]
+      .filter((v) => v.format !== 'vertical')
+      .sort((a, b) => (b.views || 0) - (a.views || 0))
+      .slice(0, 10);
+  }, [allVideos]);
+
+  // Current Hero Spotlight (Priority to real uploaded horizontal videos, fallback to demo spotlights)
+  const spotlightVideos = useMemo(() => {
+    const realHorizontal = (rawVideos || []).filter((v) => v.format !== 'vertical');
+    if (realHorizontal.length > 0) return realHorizontal;
+    return DEMO_SPOTLIGHTS;
+  }, [rawVideos]);
+
+  const activeSpotlight = spotlightVideos[spotlightIndex % spotlightVideos.length] || spotlightVideos[0];
 
   const nextSpotlight = useCallback(() => {
-    setSpotlightIndex((prev) => (prev + 1) % DEMO_SPOTLIGHTS.length);
-  }, []);
+    setSpotlightIndex((prev) => (prev + 1) % spotlightVideos.length);
+  }, [spotlightVideos.length]);
 
   const prevSpotlight = useCallback(() => {
-    setSpotlightIndex((prev) => (prev - 1 + DEMO_SPOTLIGHTS.length) % DEMO_SPOTLIGHTS.length);
-  }, []);
+    setSpotlightIndex((prev) => (prev - 1 + spotlightVideos.length) % spotlightVideos.length);
+  }, [spotlightVideos.length]);
 
   const isLight = themeMode === 'light';
   const shellBg = isLight ? 'glass-panel-light' : 'liquid-glass-shell';
@@ -839,12 +856,26 @@ export function LazerWatchView({
         {/* Top: Watch Play Badge / Avatar */}
         <button
           onClick={() => {
-            setActiveTab('all');
-            setActiveCategory('Todos');
-            scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+            if (authUser?.id) {
+              setSelectedAuthor({
+                id: authUser.id,
+                name: authUser.profile?.displayName || userName,
+                username: authUser.profile?.username,
+                avatarUrl: authUser.profile?.avatarUrl || userAvatar,
+              });
+            } else {
+              setSelectedAuthor(null);
+              setActiveTab('all');
+              setActiveCategory('Todos');
+              scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+            }
           }}
-          className="w-10 h-10 rounded-full overflow-hidden border-2 border-[#ef4444] p-0.5 hover:scale-110 active:scale-95 transition-all shadow-[0_0_16px_rgba(239,68,68,0.45)] cursor-pointer group relative bg-white/5"
-          title="Início do Alpha Watch"
+          className={`w-10 h-10 rounded-full overflow-hidden border-2 p-0.5 hover:scale-110 active:scale-95 transition-all cursor-pointer group relative bg-white/5 ${
+            selectedAuthor?.id === authUser?.id
+              ? 'border-white shadow-[0_0_18px_rgba(255,255,255,0.7)] scale-105'
+              : 'border-[#ef4444] shadow-[0_0_16px_rgba(239,68,68,0.45)]'
+          }`}
+          title={authUser ? 'Meu Canal no Alpha Watch' : 'Início do Alpha Watch'}
         >
           {userAvatar ? (
             <img src={userAvatar} alt="" className="w-full h-full object-cover rounded-full" />
@@ -864,12 +895,13 @@ export function LazerWatchView({
           {/* Feed / Todos */}
           <button
             onClick={() => {
+              setSelectedAuthor(null);
               setActiveTab('all');
               setActiveCategory('Todos');
               scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
             }}
             className={`w-10 h-10 rounded-full flex items-center justify-center transition-all cursor-pointer group relative ${
-              activeTab === 'all' && activeCategory === 'Todos'
+              !selectedAuthor && activeTab === 'all' && activeCategory === 'Todos'
                 ? 'text-[#ef4444] bg-white/15 shadow-[0_0_14px_rgba(239,68,68,0.4)] scale-110 border border-[#ef4444]/50'
                 : 'text-white/50 hover:text-white hover:bg-white/5'
             }`}
@@ -886,12 +918,13 @@ export function LazerWatchView({
           {/* Shorts */}
           <button
             onClick={() => {
+              setSelectedAuthor(null);
               setActiveTab('shorts');
               const el = document.getElementById('watch-shorts-section');
               el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }}
             className={`w-10 h-10 rounded-full flex items-center justify-center transition-all cursor-pointer group relative ${
-              activeTab === 'shorts'
+              !selectedAuthor && activeTab === 'shorts'
                 ? 'text-[#ef4444] bg-white/15 shadow-[0_0_14px_rgba(239,68,68,0.4)] scale-110 border border-[#ef4444]/50'
                 : 'text-white/50 hover:text-white hover:bg-white/5'
             }`}
@@ -905,11 +938,12 @@ export function LazerWatchView({
           {/* Em Alta / Tendências */}
           <button
             onClick={() => {
+              setSelectedAuthor(null);
               setActiveTab('trending');
               setActiveCategory('Tendências 🔥');
             }}
             className={`w-10 h-10 rounded-full flex items-center justify-center transition-all cursor-pointer group relative ${
-              activeTab === 'trending'
+              !selectedAuthor && activeTab === 'trending'
                 ? 'text-[#ef4444] bg-white/15 shadow-[0_0_14px_rgba(239,68,68,0.4)] scale-110 border border-[#ef4444]/50'
                 : 'text-white/50 hover:text-white hover:bg-white/5'
             }`}
@@ -922,9 +956,12 @@ export function LazerWatchView({
 
           {/* Minha Lista / Salvos */}
           <button
-            onClick={() => setActiveTab('saved')}
+            onClick={() => {
+              setSelectedAuthor(null);
+              setActiveTab('saved');
+            }}
             className={`w-10 h-10 rounded-full flex items-center justify-center transition-all cursor-pointer group relative ${
-              activeTab === 'saved'
+              !selectedAuthor && activeTab === 'saved'
                 ? 'text-[#ef4444] bg-white/15 shadow-[0_0_14px_rgba(239,68,68,0.4)] scale-110 border border-[#ef4444]/50'
                 : 'text-white/50 hover:text-white hover:bg-white/5'
             }`}
@@ -1016,7 +1053,7 @@ export function LazerWatchView({
             <header className="px-5 sm:px-8 py-3.5 flex items-center justify-between gap-4 border-b border-white/[0.08] shrink-0 z-20 bg-white/[0.03] backdrop-blur-2xl">
               {/* Left: YouTube Brand */}
               <div 
-                onClick={() => { setActiveTab('all'); setActiveCategory('Todos'); }}
+                onClick={() => { setSelectedAuthor(null); setActiveTab('all'); setActiveCategory('Todos'); }}
                 className="flex items-center gap-2.5 shrink-0 cursor-pointer group"
               >
                 <div className="w-8 h-6 rounded-lg bg-[#ef4444] flex items-center justify-center text-white shadow-[0_0_15px_rgba(239,68,68,0.5)] group-hover:scale-105 transition-transform">
@@ -1078,11 +1115,24 @@ export function LazerWatchView({
                   </button>
                 )}
 
-                {/* Profile Avatar */}
+                {/* Profile Avatar -> Meu Canal */}
                 <div
-                  onClick={() => onSelectView?.('profile')}
-                  className="w-9 h-9 rounded-full overflow-hidden bg-white/10 border border-white/20 hover:border-[#ef4444] cursor-pointer transition-all hover:scale-105"
-                  title="Meu Perfil"
+                  onClick={() => {
+                    if (authUser?.id) {
+                      setSelectedAuthor({
+                        id: authUser.id,
+                        name: authUser.profile?.displayName || userName,
+                        username: authUser.profile?.username,
+                        avatarUrl: userAvatar,
+                      });
+                    } else {
+                      onSelectView?.('profile');
+                    }
+                  }}
+                  className={`w-9 h-9 rounded-full overflow-hidden bg-white/10 border cursor-pointer transition-all hover:scale-105 ${
+                    selectedAuthor?.id === authUser?.id ? 'border-white ring-2 ring-white/50' : 'border-white/20 hover:border-[#ef4444]'
+                  }`}
+                  title="Meu Canal no Alpha Watch"
                 >
                   {userAvatar ? (
                     <img src={userAvatar} alt="" className="w-full h-full object-cover" />
@@ -1114,268 +1164,350 @@ export function LazerWatchView({
                 WebkitOverflowScrolling: 'touch',
               }}
             >
-              <div className="flex flex-col gap-10 pb-16">
-              
-              {/* ── YOUTUBE CATEGORY CHIP BAR ── */}
-              <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar py-1 shrink-0 -mt-2">
-                {CATEGORIES.map((cat) => {
-                  const isActive = activeCategory === cat;
-                  return (
-                    <button
-                      key={cat}
-                      onClick={() => {
-                        setActiveCategory(cat);
-                        if (cat.includes('Shorts')) setActiveTab('shorts');
-                        else if (cat.includes('Tendências')) setActiveTab('trending');
-                        else setActiveTab('all');
-                      }}
-                      className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                        isActive
-                          ? 'bg-white text-black shadow-md scale-[1.02]'
-                          : 'bg-white/[0.08] hover:bg-white/[0.15] text-white/80 hover:text-white border border-white/[0.06]'
-                      }`}
-                    >
-                      {cat}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* ── 2. ALPHA SHORTS / REELS SHELF ── */}
-              {shortsList.length > 0 && activeTab !== 'saved' && (
-                <section id="watch-shorts-section" className="flex flex-col gap-4">
-                  <div className="flex items-center justify-between px-1">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#ef4444] to-[#8b5cf6] flex items-center justify-center shadow-md">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="text-white">
-                          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-                        </svg>
-                      </div>
-                      <div>
-                        <h2 className="text-lg font-black text-white tracking-tight leading-none">Alpha Shorts</h2>
-                        <p className="text-[10px] text-white/40 font-semibold mt-0.5">Momentos Rápidos e Verticais</p>
-                      </div>
-                    </div>
-                    <button
-                      onClick={() => setActiveTab(activeTab === 'shorts' ? 'all' : 'shorts')}
-                      className="text-xs font-bold text-[#ef4444] hover:text-[#f87171] transition-colors cursor-pointer bg-transparent border-none"
-                    >
-                      {activeTab === 'shorts' ? 'Mostrar Todos' : 'Ver Todos os Shorts →'}
-                    </button>
-                  </div>
-
-                  {/* Horizontal Scroll Track */}
-                  <div className="flex gap-4 overflow-x-auto no-scrollbar py-2">
-                    {shortsList.map((short) => (
-                      <div
-                        key={short.id}
-                        onClick={() => setCurrentVideo(short)}
-                        className="w-[180px] sm:w-[200px] aspect-[9/16] rounded-[26px] overflow-hidden relative p-3 flex flex-col justify-between border border-white/10 hover:border-[#ef4444]/60 shadow-xl group hover:scale-[1.03] hover:shadow-[0_10px_30px_rgba(239,68,68,0.3)] transition-all cursor-pointer shrink-0"
-                      >
-                        {/* Background Thumbnail */}
-                        <img
-                          src={resolveUrl(short.thumbnailUrl || '')}
-                          alt={short.title}
-                          className="w-full h-full object-cover absolute inset-0 -z-10 group-hover:scale-110 transition-transform duration-700"
-                        />
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent -z-10" />
-
-                        {/* Top: 9:16 Badge & Play Hover */}
-                        <div className="flex items-center justify-between relative z-10">
-                          <span className="px-2 py-0.5 rounded-full bg-white/15 backdrop-blur-md text-[9px] font-black text-white uppercase tracking-wider border border-white/20">
-                            ⚡ {fmtDuration(short.duration)}
-                          </span>
-                        </div>
-
-                        {/* Center Hover Play Icon */}
-                        <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity z-10 pointer-events-none">
-                          <div className="w-12 h-12 rounded-full bg-white/30 backdrop-blur-md border border-white/40 flex items-center justify-center text-white shadow-xl">
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-                              <path d="M8 5v14l11-7z" />
-                            </svg>
-                          </div>
-                        </div>
-
-                        {/* Bottom: Info */}
-                        <div className="relative z-10 flex flex-col gap-1">
-                          <span className="text-xs font-black text-white leading-tight line-clamp-2 drop-shadow-md">
-                            {short.title}
-                          </span>
-                          <div className="flex items-center justify-between text-[10px] text-white/60 font-medium">
-                            <span className="truncate max-w-[100px]">{short.author?.profile?.displayName}</span>
-                            <span>{fmtViews(short.views)}</span>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              )}
-
-              {/* ── 3. CINEMA VIDEO CATALOG GRID ── */}
-              <section className="flex flex-col gap-5">
-                <div className="flex items-center justify-between px-1">
-                  <div>
-                    <h2 className="text-lg font-black text-white tracking-tight leading-none">
-                      {activeTab === 'saved'
-                        ? 'Minha Lista de Vídeos'
-                        : activeTab === 'trending'
-                        ? 'Mais Assistidos no Momento'
-                        : activeCategory !== 'Todos'
-                        ? activeCategory
-                        : 'Filmes, Séries & Transmissões'}
-                    </h2>
-                    <p className="text-[10px] text-white/40 font-semibold mt-0.5">
-                      {cinemaGridList.length} obras cinematográficas disponíveis
-                    </p>
-                  </div>
-                </div>
-
-                {isLoading ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
-                    {Array.from({ length: 8 }).map((_, i) => (
-                      <div key={i} className="rounded-[24px] overflow-hidden animate-pulse bg-white/[0.04]">
-                        <div className="aspect-video bg-white/[0.06]" />
-                        <div className="p-4 space-y-2">
-                          <div className="h-3 rounded-full w-4/5 bg-white/[0.08]" />
-                          <div className="h-2 rounded-full w-2/5 bg-white/[0.04]" />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : cinemaGridList.length === 0 ? (
-                  /* Empty State Encantador */
-                  <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
-                    <div className="w-20 h-20 rounded-3xl bg-white/[0.04] border border-white/10 flex items-center justify-center text-[#ef4444] shadow-2xl">
-                      <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-                        <rect x="2" y="2" width="20" height="20" rx="2.18" ry="2.18" />
-                        <line x1="7" y1="2" x2="7" y2="22" />
-                        <line x1="17" y1="2" x2="17" y2="22" />
-                        <line x1="2" y1="12" x2="22" y2="12" />
-                      </svg>
-                    </div>
-                    <div>
-                      <h3 className="text-lg font-black text-white">Nenhuma obra encontrada</h3>
-                      <p className="text-xs text-white/50 max-w-sm mt-1">
-                        As luzes estão acesas e a tela está pronta. Seja o primeiro diretor a publicar um vídeo no Alpha Watch!
-                      </p>
-                    </div>
-                    {accessToken && (
-                      <button
-                        onClick={() => setShowUpload(true)}
-                        className="px-6 py-2.5 rounded-full bg-gradient-to-r from-[#ef4444] to-[#8b5cf6] text-white font-extrabold text-xs uppercase tracking-wider hover:scale-105 active:scale-95 shadow-xl transition-all cursor-pointer"
-                      >
-                        + Estrear Primeiro Vídeo
-                      </button>
-                    )}
-                  </div>
+              <div className="flex flex-col gap-8 pb-16">
+                {selectedAuthor ? (
+                  <WatchChannelProfile
+                    author={selectedAuthor}
+                    onBack={() => setSelectedAuthor(null)}
+                    onSelectVideo={(video) => setCurrentVideo(video)}
+                    onUploadClick={() => setShowUpload(true)}
+                    savedVideoIds={savedVideoIds}
+                    onToggleSaveVideo={toggleSaveVideo}
+                    onEditVideo={(v) => setEditingVideo(v)}
+                    onDeleteVideo={accessToken ? (id) => deleteVideo(id, accessToken) : undefined}
+                  />
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
-                    {cinemaGridList.map((video, idx) => {
-                      const isOwner = authUser?.id === video.authorId;
-                      const isSaved = savedVideoIds.has(video.id);
+                  <>
+                    {/* ── YOUTUBE CATEGORY CHIP BAR ── */}
+                    <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar py-1 shrink-0 -mt-2">
+                      {CATEGORIES.map((cat) => {
+                        const isActive = activeCategory === cat;
+                        return (
+                          <button
+                            key={cat}
+                            onClick={() => {
+                              setActiveCategory(cat);
+                              if (cat.includes('Shorts')) setActiveTab('shorts');
+                              else if (cat.includes('Tendências')) setActiveTab('trending');
+                              else setActiveTab('all');
+                            }}
+                            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                              isActive
+                                ? 'bg-white text-black shadow-md scale-[1.02]'
+                                : 'bg-white/[0.08] hover:bg-white/[0.15] text-white/80 hover:text-white border border-white/[0.06]'
+                            }`}
+                          >
+                            {cat}
+                          </button>
+                        );
+                      })}
+                    </div>
 
-                      return (
-                        <div
-                          key={video.id}
-                          onClick={() => setCurrentVideo(video)}
-                          className="group relative flex flex-col rounded-2xl overflow-hidden bg-transparent hover:bg-white/[0.04] p-1.5 transition-all duration-200 cursor-pointer"
-                        >
-                          {/* Thumbnail Aspect 16:9 */}
-                          <div className="relative aspect-video rounded-xl overflow-hidden bg-white/5 border border-white/10">
-                            {video.thumbnailUrl ? (
-                              <img
-                                src={resolveUrl(video.thumbnailUrl)}
-                                alt={video.title}
-                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                              />
-                            ) : (
-                              <div className="w-full h-full bg-gradient-to-br from-[#ef4444]/20 via-[#8b5cf6]/20 to-transparent flex items-center justify-center">
-                                <svg width="36" height="36" viewBox="0 0 24 24" fill="currentColor" className="text-white/20">
-                                  <path d="M8 5v14l11-7z" />
+                    {/* ── 1. CINEMA LIVE SPOTLIGHT (Apresentação Ao Vivo Sem Clicar) ── */}
+                    {activeTab === 'all' && !localSearch && activeSpotlight && (
+                      <div className="relative w-full aspect-[21/9] min-h-[300px] sm:min-h-[360px] md:min-h-[420px] rounded-[2.5rem] overflow-hidden border border-white/15 bg-black/70 shadow-2xl group/spotlight">
+                        {/* Live Video Autoplay Background */}
+                        <video
+                          key={activeSpotlight.id}
+                          src={resolveUrl(activeSpotlight.videoUrl)}
+                          poster={resolveUrl(activeSpotlight.thumbnailUrl || '')}
+                          autoPlay
+                          muted={spotlightMuted}
+                          loop
+                          playsInline
+                          className="w-full h-full object-cover group-hover/spotlight:scale-105 transition-transform duration-700"
+                        />
+
+                        {/* Gradient overlays for cinematic contrast */}
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/40 to-black/20" />
+                        <div className="absolute inset-y-0 left-0 w-3/5 bg-gradient-to-r from-black/85 via-black/40 to-transparent" />
+
+                        {/* Top live indicators and controls */}
+                        <div className="absolute top-4 sm:top-6 inset-x-6 sm:inset-x-8 flex items-center justify-between z-10">
+                          <div className="flex items-center gap-2">
+                            <span className="flex items-center gap-2 px-3 py-1 rounded-full bg-red-600/90 text-white text-[10px] font-black uppercase tracking-wider backdrop-blur-md shadow-[0_0_15px_rgba(239,68,68,0.5)]">
+                              <span className="w-2 h-2 rounded-full bg-white animate-ping" />
+                              Destaque Ao Vivo
+                            </span>
+                            {activeSpotlight.category && (
+                              <span className="px-3 py-1 rounded-full bg-white/15 backdrop-blur-md text-white text-[10px] font-bold border border-white/20">
+                                {activeSpotlight.category}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            {/* Audio Mute / Unmute Toggle */}
+                            <button
+                              onClick={() => setSpotlightMuted(!spotlightMuted)}
+                              className="w-9 h-9 rounded-full bg-black/60 hover:bg-black/90 border border-white/20 text-white flex items-center justify-center transition-all cursor-pointer backdrop-blur-md hover:scale-105 shadow-md"
+                              title={spotlightMuted ? 'Ativar som' : 'Silenciar som'}
+                            >
+                              {spotlightMuted ? (
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                                  <line x1="1" y1="1" x2="23" y2="23" />
+                                  <path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6" />
+                                  <path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23" />
+                                  <line x1="12" y1="19" x2="12" y2="23" />
+                                  <line x1="8" y1="23" x2="16" y2="23" />
                                 </svg>
+                              ) : (
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07" />
+                                </svg>
+                              )}
+                            </button>
+
+                            {/* Carousel Prev & Next */}
+                            {spotlightVideos.length > 1 && (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  onClick={prevSpotlight}
+                                  className="w-9 h-9 rounded-full bg-black/60 hover:bg-black/90 border border-white/20 text-white flex items-center justify-center transition-all cursor-pointer backdrop-blur-md"
+                                  title="Anterior"
+                                >
+                                  ‹
+                                </button>
+                                <button
+                                  onClick={nextSpotlight}
+                                  className="w-9 h-9 rounded-full bg-black/60 hover:bg-black/90 border border-white/20 text-white flex items-center justify-center transition-all cursor-pointer backdrop-blur-md"
+                                  title="Próximo"
+                                >
+                                  ›
+                                </button>
                               </div>
                             )}
-
-                            {/* Duration Badge */}
-                            <div className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-white/15 backdrop-blur-md text-white text-[10px] font-mono font-bold border border-white/20">
-                              {fmtDuration(video.duration)}
-                            </div>
-
-                            {/* Hover Play Icon Overlay */}
-                            <div className="absolute inset-0 bg-white/[0.06] opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                              <div className="w-12 h-12 rounded-full bg-white/25 backdrop-blur-md border border-white/40 flex items-center justify-center text-white shadow-2xl group-hover:scale-110 transition-transform">
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-                                  <path d="M8 5v14l11-7z" />
-                                </svg>
-                              </div>
-                            </div>
-
-                            {/* Top Quick Actions (Save & Owner Edit) */}
-                            <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity z-10">
-                              <button
-                                onClick={(e) => toggleSaveVideo(video.id, e)}
-                                className={`w-8 h-8 rounded-full flex items-center justify-center backdrop-blur-md transition-all ${
-                                  isSaved
-                                    ? 'bg-[#ef4444] text-white shadow-[0_0_10px_#ef4444]'
-                                    : 'bg-white/10 hover:bg-white/25 text-white/90 hover:text-white border border-white/20'
-                                }`}
-                                title={isSaved ? 'Remover da lista' : 'Salvar na Minha Lista'}
-                              >
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill={isSaved ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2.5">
-                                  <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z" />
-                                </svg>
-                              </button>
-
-                              {isOwner && (
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setEditingVideo(video);
-                                  }}
-                                  className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/25 text-white/90 hover:text-white border border-white/20 flex items-center justify-center backdrop-blur-md transition-all"
-                                  title="Editar"
-                                >
-                                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                                    <path d="M12 20h9" />
-                                    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
-                                  </svg>
-                                </button>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Info Footer */}
-                          <div className="p-3.5 flex gap-3">
-                            {/* Author Avatar */}
-                            <div className="w-9 h-9 rounded-full overflow-hidden bg-white/10 shrink-0 mt-0.5 border border-white/15">
-                              {video.author?.profile?.avatarUrl ? (
-                                <img src={resolveUrl(video.author.profile.avatarUrl)} alt="" className="w-full h-full object-cover" />
-                              ) : (
-                                <div className="w-full h-full flex items-center justify-center text-xs font-bold text-white/60">
-                                  {(video.author?.profile?.displayName || 'C')[0]}
-                                </div>
-                              )}
-                            </div>
-
-                            <div className="flex-1 min-w-0">
-                              <h3 className="text-xs font-black text-white leading-tight line-clamp-2 group-hover:text-[#ef4444] transition-colors">
-                                {video.title}
-                              </h3>
-                              <p className="text-[11px] font-semibold text-white/50 mt-1 truncate">
-                                {video.author?.profile?.displayName || video.author?.profile?.username || 'Canal Alpha'}
-                              </p>
-                              <p className="text-[10px] font-medium text-white/35 mt-0.5">
-                                {fmtViews(video.views)} visualizações · {timeAgo(video.createdAt)}
-                              </p>
-                            </div>
                           </div>
                         </div>
-                      );
-                    })}
-                  </div>
+
+                        {/* Bottom Spotlight Info */}
+                        <div className="absolute bottom-6 sm:bottom-8 inset-x-6 sm:inset-x-8 flex flex-col gap-3 z-10">
+                          {/* Author pill (Clickable to open Channel Profile) */}
+                          <div
+                            onClick={() => {
+                              if (activeSpotlight.authorId) {
+                                setSelectedAuthor({
+                                  id: activeSpotlight.authorId,
+                                  name: activeSpotlight.author?.profile?.displayName,
+                                  username: activeSpotlight.author?.profile?.username,
+                                  avatarUrl: activeSpotlight.author?.profile?.avatarUrl,
+                                });
+                              }
+                            }}
+                            className="flex items-center gap-2.5 w-fit px-3 py-1.5 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/20 text-white text-xs font-bold transition-all cursor-pointer shadow-md hover:scale-105"
+                          >
+                            <div className="w-5 h-5 rounded-full overflow-hidden bg-white/20">
+                              {activeSpotlight.author?.profile?.avatarUrl ? (
+                                <img src={resolveUrl(activeSpotlight.author.profile.avatarUrl)} alt="" className="w-full h-full object-cover" />
+                              ) : (
+                                <div className="w-full h-full flex items-center justify-center text-[10px]">C</div>
+                              )}
+                            </div>
+                            <span>{activeSpotlight.author?.profile?.displayName || 'Canal Alpha'}</span>
+                            <span className="text-white/60">✓</span>
+                          </div>
+
+                          {/* Title & Description */}
+                          <div className="max-w-2xl">
+                            <h2 className="text-xl sm:text-2xl md:text-3xl font-black text-white tracking-tight leading-tight drop-shadow-md">
+                              {activeSpotlight.title}
+                            </h2>
+                            {activeSpotlight.description && (
+                              <p className="text-xs sm:text-sm text-white/75 line-clamp-2 mt-1.5 font-medium leading-relaxed drop-shadow">
+                                {activeSpotlight.description}
+                              </p>
+                            )}
+                          </div>
+
+                          {/* Action buttons */}
+                          <div className="flex items-center gap-3 pt-1">
+                            <button
+                              onClick={() => setCurrentVideo(activeSpotlight)}
+                              className="flex items-center gap-2 px-6 py-2.5 rounded-full bg-white hover:bg-white/90 text-black font-extrabold text-xs uppercase tracking-wider transition-all hover:scale-105 active:scale-95 shadow-xl cursor-pointer"
+                            >
+                              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+                                <path d="M8 5v14l11-7z" />
+                              </svg>
+                              <span>Assistir Completo</span>
+                            </button>
+
+                            <button
+                              onClick={(e) => toggleSaveVideo(activeSpotlight.id, e)}
+                              className={`flex items-center gap-1.5 px-4 py-2.5 rounded-full border text-xs font-bold transition-all backdrop-blur-md cursor-pointer hover:scale-105 active:scale-95 ${
+                                savedVideoIds.has(activeSpotlight.id)
+                                  ? 'bg-[#ef4444] text-white border-[#ef4444]'
+                                  : 'bg-black/50 text-white border-white/20 hover:bg-black/70'
+                              }`}
+                            >
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill={savedVideoIds.has(activeSpotlight.id) ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2.5">
+                                <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z" />
+                              </svg>
+                              <span>{savedVideoIds.has(activeSpotlight.id) ? 'Salvo' : 'Salvar'}</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* ── 2. ALPHA SHORTS / REELS SHELF ── */}
+                    {shortsList.length > 0 && activeTab !== 'saved' && (
+                      <section id="watch-shorts-section" className="flex flex-col gap-4">
+                        <div className="flex items-center justify-between px-1">
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#ef4444] to-[#8b5cf6] flex items-center justify-center shadow-md">
+                              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="text-white">
+                                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                              </svg>
+                            </div>
+                            <div>
+                              <h2 className="text-lg font-black text-white tracking-tight leading-none">Alpha Shorts</h2>
+                              <p className="text-[10px] text-white/40 font-semibold mt-0.5">Momentos Rápidos e Verticais</p>
+                            </div>
+                          </div>
+                          <button
+                            onClick={() => setActiveTab(activeTab === 'shorts' ? 'all' : 'shorts')}
+                            className="text-xs font-bold text-[#ef4444] hover:text-[#f87171] transition-colors cursor-pointer bg-transparent border-none"
+                          >
+                            {activeTab === 'shorts' ? 'Mostrar Todos' : 'Ver Todos os Shorts →'}
+                          </button>
+                        </div>
+
+                        {/* Horizontal Scroll Track */}
+                        <div className="flex gap-4 overflow-x-auto no-scrollbar py-2">
+                          {shortsList.map((short) => (
+                            <VisionShortCard
+                              key={short.id}
+                              video={short}
+                              onSelect={(v) => setCurrentVideo(v)}
+                              onAuthorClick={(author) => setSelectedAuthor(author)}
+                            />
+                          ))}
+                        </div>
+                      </section>
+                    )}
+
+                    {/* ── 2.5 MAIS VISTOS (Ranking VisionOS) ── */}
+                    {activeTab === 'all' && !localSearch && activeCategory === 'Todos' && topViewedVideos.length > 0 && (
+                      <section className="flex flex-col gap-5">
+                        <div className="flex items-center justify-between px-1">
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#ef4444] to-rose-600 flex items-center justify-center shadow-md text-white">
+                              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
+                                <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z" />
+                              </svg>
+                            </div>
+                            <div>
+                              <h2 className="text-lg font-black text-white tracking-tight leading-none">Mais Vistos</h2>
+                              <p className="text-[10px] text-white/40 font-semibold mt-0.5">
+                                Ranking dos vídeos mais assistidos na Alpha Watch
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            onClick={() => {
+                              setActiveTab('trending');
+                              setActiveCategory('Tendências 🔥');
+                            }}
+                            className="text-xs font-bold text-[#ef4444] hover:text-[#f87171] transition-colors cursor-pointer bg-transparent border-none"
+                          >
+                            Ver Todos →
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                          {topViewedVideos.slice(0, 3).map((video, idx) => (
+                            <div key={`top-${video.id}`} className="relative">
+                              <span className="absolute top-5 left-5 z-20 px-2.5 py-0.5 rounded-full bg-[#ef4444] text-white text-[10px] font-black shadow-[0_0_12px_rgba(239,68,68,0.6)] pointer-events-none">
+                                #{idx + 1}
+                              </span>
+                              <VisionVideoCard
+                                video={video}
+                                onSelect={(v) => setCurrentVideo(v)}
+                                onAuthorClick={(author) => setSelectedAuthor(author)}
+                                isSaved={savedVideoIds.has(video.id)}
+                                onToggleSave={toggleSaveVideo}
+                                isOwner={authUser?.id === video.authorId}
+                                onEdit={(v) => setEditingVideo(v)}
+                                onDelete={accessToken ? (id) => deleteVideo(id, accessToken) : undefined}
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </section>
+                    )}
+
+                    {/* ── 3. CINEMA VIDEO CATALOG GRID ── */}
+                    <section className="flex flex-col gap-5">
+                      <div className="flex items-center justify-between px-1">
+                        <div>
+                          <h2 className="text-lg font-black text-white tracking-tight leading-none">
+                            {activeTab === 'saved'
+                              ? 'Minha Lista de Vídeos'
+                              : activeTab === 'trending'
+                              ? 'Mais Assistidos no Momento'
+                              : activeCategory !== 'Todos'
+                              ? activeCategory
+                              : 'Filmes, Séries & Transmissões'}
+                          </h2>
+                          <p className="text-[10px] text-white/40 font-semibold mt-0.5">
+                            {cinemaGridList.length} obras cinematográficas disponíveis
+                          </p>
+                        </div>
+                      </div>
+
+                      {isLoading ? (
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                          {Array.from({ length: 6 }).map((_, i) => (
+                            <div key={i} className="rounded-3xl overflow-hidden animate-pulse bg-white/[0.04] aspect-video" />
+                          ))}
+                        </div>
+                      ) : cinemaGridList.length === 0 ? (
+                        /* Empty State Encantador */
+                        <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
+                          <div className="w-20 h-20 rounded-3xl bg-white/[0.04] border border-white/10 flex items-center justify-center text-[#ef4444] shadow-2xl">
+                            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                              <rect x="2" y="2" width="20" height="20" rx="2.18" ry="2.18" />
+                              <line x1="7" y1="2" x2="7" y2="22" />
+                              <line x1="17" y1="2" x2="17" y2="22" />
+                              <line x1="2" y1="12" x2="22" y2="12" />
+                            </svg>
+                          </div>
+                          <div>
+                            <h3 className="text-lg font-black text-white">Nenhuma obra encontrada</h3>
+                            <p className="text-xs text-white/50 max-w-sm mt-1">
+                              As luzes estão acesas e a tela está pronta. Seja o primeiro diretor a publicar um vídeo no Alpha Watch!
+                            </p>
+                          </div>
+                          {accessToken && (
+                            <button
+                              onClick={() => setShowUpload(true)}
+                              className="px-6 py-2.5 rounded-full bg-gradient-to-r from-[#ef4444] to-[#8b5cf6] text-white font-extrabold text-xs uppercase tracking-wider hover:scale-105 active:scale-95 shadow-xl transition-all cursor-pointer"
+                            >
+                              + Estrear Primeiro Vídeo
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                          {cinemaGridList.map((video) => (
+                            <VisionVideoCard
+                              key={video.id}
+                              video={video}
+                              onSelect={(v) => setCurrentVideo(v)}
+                              onAuthorClick={(author) => setSelectedAuthor(author)}
+                              isSaved={savedVideoIds.has(video.id)}
+                              onToggleSave={toggleSaveVideo}
+                              isOwner={authUser?.id === video.authorId}
+                              onEdit={(v) => setEditingVideo(v)}
+                              onDelete={accessToken ? (id) => deleteVideo(id, accessToken) : undefined}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  </>
                 )}
-              </section>
               </div>
             </div>
           </div>

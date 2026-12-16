@@ -119,8 +119,22 @@ export class LazerController {
   }
 
   @Get('tropes/trending')
-  getTrendingTropes() {
-    return this.lazerService.getTrendingTropes();
+  getTrendingTropes(@Request() req: any) {
+    return this.lazerService.getTrendingTropes(req.user?.id);
+  }
+
+  @Get('discussions/trending')
+  getTrendingDiscussions(
+    @Request() req: any,
+    @Query('trope') trope?: string,
+    @Query('limit') limit?: string,
+    @Query('scope') scope?: 'all' | 'network' | 'communities',
+  ) {
+    return this.lazerService.getTrendingDiscussions(req.user?.id, {
+      trope,
+      limit: limit ? parseInt(limit, 10) : 20,
+      scope,
+    });
   }
 
   @Post('tropes')
@@ -163,16 +177,17 @@ export class LazerController {
 
   @Get('feed')
   getFeed(
+    @Request() req: any,
     @Query('cursor') cursor?: string,
     @Query('limit') limit?: string,
     @Query('communityId') communityId?: string,
   ) {
-    return this.lazerService.getFeed(cursor, limit ? parseInt(limit, 10) : 20, communityId);
+    return this.lazerService.getFeed(cursor, limit ? parseInt(limit, 10) : 20, communityId, req.user?.id);
   }
 
   @Get('posts/:id')
-  findOnePost(@Param('id') id: string) {
-    return this.lazerService.findOnePost(id);
+  findOnePost(@Param('id') id: string, @Request() req: any) {
+    return this.lazerService.findOnePost(id, req.user?.id);
   }
 
   @Post('posts/reactions')
@@ -183,8 +198,8 @@ export class LazerController {
 
   @Get('users/:userId/posts')
   @HttpCode(HttpStatus.OK)
-  getUserPosts(@Param('userId') userId: string) {
-    return this.lazerService.getUserPosts(userId);
+  getUserPosts(@Param('userId') userId: string, @Request() req: any) {
+    return this.lazerService.getUserPosts(userId, req.user?.id);
   }
 
   @Patch('posts/:id')

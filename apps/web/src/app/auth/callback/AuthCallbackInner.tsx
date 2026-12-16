@@ -32,7 +32,13 @@ export default function AuthCallbackInner() {
       })
       .then(data => {
         setUser(data.data, token);
-        router.replace('/main');
+        const p = data.data?.profile;
+        const needsOnboarding =
+          !p?.lazerData?.onboardingCompleted &&
+          !p?.bio &&
+          !p?.nameColor &&
+          (!p?.activeModes || p.activeModes.length === 0);
+        router.replace(needsOnboarding ? '/main?onboarding=1' : '/main');
       })
       .catch(() => {
         setStatus('error');

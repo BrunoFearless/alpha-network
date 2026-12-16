@@ -279,7 +279,20 @@ export function AlphaVideoPlayer({ video, onClose, onLike, onEdit }: Props) {
 
   const handleLoadedMetadata = (e: React.SyntheticEvent<HTMLVideoElement>) => {
     const target = e.target as HTMLVideoElement;
-    setDuration(target.duration);
+    const dur = target.duration;
+    if (dur && isFinite(dur) && dur > 0) {
+      setDuration(dur);
+      if (!video.duration || video.duration === 0) {
+        const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+        fetch(`${API_BASE}/api/v1/watch/videos/${video.id}/duration`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ duration: Math.round(dur) }),
+        }).catch(() => {});
+      }
+    } else {
+      setDuration(target.duration);
+    }
 
     // Restore time
     const savedTime = localStorage.getItem(`alpha_watch_time_${video.id}`);

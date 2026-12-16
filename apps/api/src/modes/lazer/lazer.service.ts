@@ -21,11 +21,27 @@ import { UpdatePostLazerDto } from './dto/updatePost-lazer.dto';
 import { CreateCommentsLazerDto } from './dto/createComments-lazer.dto';
 import { ToggleRequestDTO } from './dto/toggleRequest-lazer.dto';
 
-// Reutilizável: sempre incluir author.profile nos posts
+// Reutilizável: sempre incluir author.profile, reactions, community e tropes nos posts
 const POST_INCLUDE = {
   author: {
     include: {
       profile: true,
+    },
+  },
+  community: {
+    select: {
+      id: true,
+      name: true,
+      iconEmoji: true,
+      iconUrl: true,
+      accentColor: true,
+      isPublic: true,
+    },
+  },
+  reactions: {
+    select: {
+      userId: true,
+      type: true,
     },
   },
   _count: {
@@ -59,6 +75,52 @@ const COMMENT_INCLUDE = {
 export class LazerService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private buildVisibilityWhere(userId?: string) {
+    const orConditions: any[] = [
+      { communityId: null },
+      { community: { isPublic: true } },
+    ];
+    if (userId) {
+      orConditions.push({
+        community: {
+          OR: [
+            { ownerId: userId },
+            { members: { some: { userId } } },
+          ],
+        },
+      });
+    }
+    return { OR: orConditions };
+  }
+
+  private formatPost(post: any, userId?: string) {
+    if (!post) return post;
+    const reactionsList: Array<{ userId: string; type: string }> = post.reactions || [];
+    let upvotes = 0;
+    let downvotes = 0;
+    let myVote: 'upvote' | 'downvote' | null = null;
+
+    for (const r of reactionsList) {
+      if (r.type === 'downvote') {
+        downvotes += 1;
+        if (userId && r.userId === userId) myVote = 'downvote';
+      } else {
+        upvotes += 1;
+        if (userId && r.userId === userId) myVote = 'upvote';
+      }
+    }
+
+    const { reactions, ...rest } = post;
+    return {
+      ...rest,
+      upvotes,
+      downvotes,
+      score: upvotes - downvotes,
+      myVote,
+      isLiked: myVote === 'upvote',
+    };
+  }
+
   async createPost(dto: any, userId: string) {
     const tropeConnections: { id: string }[] = [];
 
@@ -88,39 +150,54 @@ export class LazerService {
       },
       include: POST_INCLUDE,
     });
-    return { success: true, data: post };
+    return { success: true, data: this.formatPost(post, userId) };
   }
 
-  async getFeed(cursor?: string, limit = 20, communityId?: string) {
+  async getFeed(cursor?: string, limit = 20, communityId?: string, userId?: string) {
+    if (communityId) {
+      const community = await this.prisma.lazerCommunity.findUnique({
+        where: { id: communityId },
+        include: userId ? { members: { where: { userId }, select: { id: true } } } : undefined,
+      });
+      if (community && !community.isPublic) {
+        const isMember = userId && (community.ownerId === userId || (community as any).members?.length > 0);
+        if (!isMember) return { success: true, data: [] };
+      }
+    }
+
     const posts = await this.prisma.lazerPost.findMany({
-      where: { 
+      where: {
         deletedAt: null,
-        ...(communityId ? { communityId } : {})
+        ...(communityId ? { communityId } : this.buildVisibilityWhere(userId)),
       },
       orderBy: [{ isPinned: 'desc' }, { createdAt: 'desc' }],
       take: limit,
       ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
-      include: POST_INCLUDE, // ← CRITICAL: includes author.profile
+      include: POST_INCLUDE,
     });
-    return { success: true, data: posts };
+    return { success: true, data: posts.map(p => this.formatPost(p, userId)) };
   }
 
-  async findOnePost(id: string) {
+  async findOnePost(id: string, userId?: string) {
     const post = await this.prisma.lazerPost.findUnique({
       where: { id },
       include: POST_INCLUDE,
     });
     if (!post) throw new NotFoundException('Post não encontrado.');
-    return { success: true, data: post };
+    return { success: true, data: this.formatPost(post, userId) };
   }
 
-  async getUserPosts(userId: string) {
+  async getUserPosts(userId: string, requesterId?: string) {
     const posts = await this.prisma.lazerPost.findMany({
-      where: { authorId: userId, deletedAt: null },
+      where: {
+        authorId: userId,
+        deletedAt: null,
+        ...this.buildVisibilityWhere(requesterId),
+      },
       orderBy: [{ isPinned: 'desc' }, { createdAt: 'desc' }],
-      include: POST_INCLUDE, // ← CRITICAL: includes author.profile
+      include: POST_INCLUDE,
     });
-    return { success: true, data: posts };
+    return { success: true, data: posts.map(p => this.formatPost(p, requesterId)) };
   }
 
   async updatePost(id: string, dto: any, userId: string) {
@@ -208,35 +285,37 @@ export class LazerService {
     return { success: true, data: trope };
   }
 
-  async getTrendingTropes() {
-    // Aggregation logic for Tropes used in Communities in the last 24h
-    // We get posts created in the last 24 hours that belong to a community
-    const yesterday = new Date();
-    yesterday.setHours(yesterday.getHours() - 24);
+  async getTrendingTropes(userId?: string) {
+    // Aggregation for Tropes used across public network posts, public communities,
+    // and private communities where the current user is a member.
+    const since = new Date();
+    since.setDate(since.getDate() - 7);
 
     const posts = await this.prisma.lazerPost.findMany({
       where: {
         deletedAt: null,
-        communityId: { not: null }, // ONLY posts from a community
-        createdAt: { gte: yesterday }
+        createdAt: { gte: since },
+        ...this.buildVisibilityWhere(userId),
       },
       include: {
         tropes: true,
+        reactions: { select: { type: true } },
         _count: {
-          select: { reactions: true, comments: true }
-        }
-      }
+          select: { reactions: true, comments: true },
+        },
+      },
     });
 
-    const metricsMap = new Map<string, { trope: any, sparkles: number, talking: number, count: number }>();
+    const metricsMap = new Map<string, { trope: any; sparkles: number; talking: number; count: number }>();
 
     posts.forEach(post => {
+      const upvotes = post.reactions.filter(r => r.type !== 'downvote').length;
       post.tropes.forEach(trope => {
         if (!metricsMap.has(trope.id)) {
           metricsMap.set(trope.id, { trope, sparkles: 0, talking: 0, count: 0 });
         }
         const data = metricsMap.get(trope.id)!;
-        data.sparkles += post._count.reactions;
+        data.sparkles += upvotes;
         data.talking += post._count.comments;
         data.count += 1;
       });
@@ -248,15 +327,67 @@ export class LazerService {
         metrics: {
           sparkles: item.sparkles,
           talking: item.talking,
-          postCount: item.count
+          postCount: item.count,
         },
-        // Score logic: 1 post = 10pts, 1 sparkle = 2pts, 1 comment = 5pts
-        score: (item.count * 10) + (item.sparkles * 2) + (item.talking * 5)
+        score: item.count * 10 + item.sparkles * 2 + item.talking * 5,
       }))
       .sort((a, b) => b.score - a.score)
-      .slice(0, 50); // Get top 50
+      .slice(0, 50);
 
     return { success: true, data: trending };
+  }
+
+  async getTrendingDiscussions(
+    userId?: string,
+    opts?: { trope?: string; limit?: number; scope?: 'all' | 'network' | 'communities' },
+  ) {
+    const cleanTrope = opts?.trope?.replace('#', '').trim();
+    const limit = Math.min(Math.max(opts?.limit || 20, 1), 50);
+    const scope = opts?.scope || 'all';
+
+    const where: any = {
+      deletedAt: null,
+      ...this.buildVisibilityWhere(userId),
+    };
+
+    if (scope === 'network') {
+      where.communityId = null;
+    } else if (scope === 'communities') {
+      where.communityId = { not: null };
+    }
+
+    if (cleanTrope) {
+      where.tropes = {
+        some: {
+          name: { equals: cleanTrope, mode: 'insensitive' },
+        },
+      };
+    }
+
+    const candidates = await this.prisma.lazerPost.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      include: POST_INCLUDE,
+    });
+
+    const nowMs = Date.now();
+    const ranked = candidates
+      .map(post => {
+        const formatted = this.formatPost(post, userId);
+        const ageHours = Math.max(0, (nowMs - new Date(post.createdAt).getTime()) / 3_600_000);
+        const commentsCount = post._count?.comments || 0;
+        const engagement = (formatted.score * 2.2) + (commentsCount * 3.5) + (post.communityId ? 1.5 : 0);
+        const heatScore = (engagement + 1) / Math.pow(ageHours + 2, 1.15);
+        return {
+          ...formatted,
+          heatScore: Number(heatScore.toFixed(2)),
+        };
+      })
+      .sort((a, b) => b.heatScore - a.heatScore)
+      .slice(0, limit);
+
+    return { success: true, data: ranked };
   }
 
   // ── Watching Now / Simulcasts ──────────────────────────────────────
@@ -346,21 +477,53 @@ export class LazerService {
   // ── Reactions ─────────────────────────────────────────────────────
 
   async toggleReaction(dto: ToggleRequestDTO, userId: string) {
+    const requestedType = dto.voteType || 'like';
     const existing = await this.prisma.lazerReaction.findFirst({
-      where: { postId: dto.postId, userId: userId },
+      where: { postId: dto.postId, userId },
     });
 
+    let myVote: 'upvote' | 'downvote' | null = null;
+
     if (existing) {
-      await this.prisma.lazerReaction.delete({ where: { id: existing.id } });
-      const count = await this.prisma.lazerReaction.count({ where: { postId: dto.postId } });
-      return { success: true, data: { liked: false, reactionCount: count } };
+      const normalizedExisting = existing.type === 'downvote' ? 'downvote' : 'upvote';
+      const normalizedRequested = requestedType === 'downvote' ? 'downvote' : 'upvote';
+
+      if (!dto.voteType || normalizedExisting === normalizedRequested) {
+        await this.prisma.lazerReaction.delete({ where: { id: existing.id } });
+        myVote = null;
+      } else {
+        await this.prisma.lazerReaction.update({
+          where: { id: existing.id },
+          data: { type: normalizedRequested },
+        });
+        myVote = normalizedRequested;
+      }
     } else {
+      const targetType = requestedType === 'downvote' ? 'downvote' : requestedType === 'upvote' ? 'upvote' : 'like';
       await this.prisma.lazerReaction.create({
-        data: { postId: dto.postId, userId: userId },
+        data: { postId: dto.postId, userId, type: targetType },
       });
-      const count = await this.prisma.lazerReaction.count({ where: { postId: dto.postId } });
-      return { success: true, data: { liked: true, reactionCount: count } };
+      myVote = targetType === 'downvote' ? 'downvote' : 'upvote';
     }
+
+    const allReactions = await this.prisma.lazerReaction.findMany({
+      where: { postId: dto.postId },
+      select: { type: true },
+    });
+    const upvotes = allReactions.filter(r => r.type !== 'downvote').length;
+    const downvotes = allReactions.length - upvotes;
+
+    return {
+      success: true,
+      data: {
+        liked: myVote === 'upvote',
+        myVote,
+        upvotes,
+        downvotes,
+        score: upvotes - downvotes,
+        reactionCount: upvotes,
+      },
+    };
   }
 
   // ── Comments ──────────────────────────────────────────────────────

@@ -41,7 +41,7 @@ export class WatchService {
     return new Promise((resolve, reject) => {
       ffmpeg(videoPath)
         .screenshots({
-          timestamps: ['00:00:01'],
+          timestamps: [`00:00:${String(Math.floor(Math.random() * 10) + 2).padStart(2, '0')}`],
           filename: thumbFilename,
           folder: thumbDir,
           size: '640x360',
@@ -170,17 +170,33 @@ export class WatchService {
     };
   }
 
-  async incrementView(videoId: string, userId?: string) {
-    await this.prisma.alphaVideo.update({
-      where: { id: videoId },
-      data: { views: { increment: 1 } },
-    });
+  async incrementView(videoId: string, userId?: string, clientDuration?: number) {
+    // Heal duration=0 when the client reports the real value from loadedmetadata
+    const data: Record<string, any> = { views: { increment: 1 } };
+    if (clientDuration && clientDuration > 0) {
+      const existing = await this.prisma.alphaVideo.findUnique({
+        where: { id: videoId },
+        select: { duration: true },
+      });
+      if (existing && (!existing.duration || existing.duration === 0)) {
+        data.duration = Math.round(clientDuration);
+      }
+    }
+    await this.prisma.alphaVideo.update({ where: { id: videoId }, data });
     if (userId) {
       await this.prisma.alphaVideoView.create({
         data: { videoId, userId },
-      }).catch(() => {}); // ignore duplicate
+      }).catch(() => {}); // ignore duplicate view
     }
     return { success: true };
+  }
+
+  async updateDuration(videoId: string, duration: number) {
+    return this.prisma.alphaVideo.update({
+      where: { id: videoId },
+      data: { duration: Math.round(duration) },
+      select: { id: true, duration: true },
+    });
   }
 
   async likeVideo(videoId: string, userId: string) {
@@ -273,3 +289,4 @@ export class WatchService {
     }));
   }
 }
+

@@ -62,7 +62,7 @@ interface WatchStore {
   totalPages: number;
   currentPage: number;
 
-  fetchVideos: (opts?: { category?: string; search?: string; page?: number; requesterId?: string }) => Promise<void>;
+  fetchVideos: (opts?: { category?: string; search?: string; page?: number; requesterId?: string; format?: string }) => Promise<void>;
   setCurrentVideo: (video: Video | null) => void;
   setPipVideo: (video: Video | null) => void;
   fetchVideo: (id: string, requesterId?: string) => Promise<void>;
@@ -76,6 +76,7 @@ interface WatchStore {
   setSearchQuery: (q: string) => void;
   deleteVideo: (id: string, token: string) => Promise<boolean>;
   updateVideo: (id: string, token: string, data: Partial<Video>) => Promise<boolean>;
+  fetchUserVideos: (userId: string) => Promise<Video[]>;
 }
 
 export const useWatchStore = create<WatchStore>((set, get) => ({
@@ -86,7 +87,7 @@ export const useWatchStore = create<WatchStore>((set, get) => ({
   reactions: [],
   isLoading: false,
   isLoadingVideo: false,
-  activeCategory: 'Para Ti',
+  activeCategory: 'Todos',
   searchQuery: '',
   totalPages: 1,
   currentPage: 1,
@@ -96,14 +97,22 @@ export const useWatchStore = create<WatchStore>((set, get) => ({
   setCurrentVideo: (video) => set({ currentVideo: video, comments: [], reactions: [] }),
   setPipVideo: (video) => set({ pipVideo: video }),
 
-  fetchVideos: async ({ category, search, page = 1, requesterId } = {}) => {
+  fetchVideos: async ({ category, search, page = 1, requesterId, format } = {}) => {
     set({ isLoading: true });
     try {
       const params = new URLSearchParams();
-      if (category && category !== 'Para Ti') params.set('category', category);
+      // Only filter by category if it's a specific content category (not meta-tabs)
+      if (category && category !== 'Para Ti' && category !== 'Todos') {
+        const isMeta = category.includes('Shorts') || category.includes('Tendências') || category.includes('Tendencias');
+        if (!isMeta) {
+          const cleanCat = category.replace(/[^\w\s&áéíóúÁÉÍÓÚãõÃÕçÇ]/gu, '').trim();
+          if (cleanCat) params.set('category', cleanCat);
+        }
+      }
+      if (format) params.set('format', format);
       if (search) params.set('search', search);
       params.set('page', String(page));
-      params.set('limit', '24');
+      params.set('limit', '48');
       if (requesterId) params.set('userId', requesterId);
 
       const res = await fetch(`${API}/api/v1/watch/videos?${params}`);
@@ -117,6 +126,19 @@ export const useWatchStore = create<WatchStore>((set, get) => ({
       }
     } catch (e) { console.error(e); }
     finally { set({ isLoading: false }); }
+  },
+
+  fetchUserVideos: async (userId: string) => {
+    try {
+      const res = await fetch(`${API}/api/v1/watch/videos/user/${userId}`);
+      const json = await res.json();
+      if (json.success && Array.isArray(json.data)) {
+        return json.data;
+      }
+    } catch (e) {
+      console.error('Error fetching user videos:', e);
+    }
+    return [];
   },
 
   fetchVideo: async (id, requesterId) => {
@@ -235,7 +257,7 @@ export const useWatchStore = create<WatchStore>((set, get) => ({
   updateVideo: async (id, token, data) => {
     try {
       const res = await fetch(`${API}/api/v1/watch/videos/${id}`, {
-        method: 'POST', // Using POST for update based on controller change
+        method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify(data),
       });

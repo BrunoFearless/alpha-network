@@ -45,6 +45,19 @@ export interface LazerPost {
   isSparkle: boolean; isPinned: boolean;
   isLiked?: boolean; // persists in store, never reset between renders
   titleFont?: string | null; titleColor?: string | null; createdAt: string;
+  upvotes?: number;
+  downvotes?: number;
+  score?: number;
+  myVote?: 'upvote' | 'downvote' | null;
+  heatScore?: number;
+  community?: {
+    id: string;
+    name: string;
+    iconEmoji?: string;
+    iconUrl?: string | null;
+    accentColor?: string | null;
+    isPublic: boolean;
+  } | null;
   _count?: { reactions: number; comments: number; forks?: number };
   forkedFromId?: string | null;
   forkedFrom?: LazerPost | null;
@@ -91,6 +104,7 @@ interface LazerStoreState {
   friends: string[]; friendProfiles: any[]; friendRequests: FriendRequest[]; sentRequests: string[];
   myCommunities: LazerCommunity[]; exploreCommunities: LazerCommunity[];
   trendingTropes: TrendingTrope[];
+  trendingDiscussions: LazerPost[];
   watchingNow: WatchingSimulcast[];
   suggestions: any[];
   notifications: any[];
@@ -109,6 +123,7 @@ interface LazerStoreState {
   deleteComment: (postId: string, commentId: string) => Promise<boolean>;
   toggleCommentReaction: (postId: string, commentId: string) => Promise<{ liked: boolean; reactionCount: number } | null>;
   toggleReaction: (postId: string) => Promise<{ liked: boolean; reactionCount: number } | null>;
+  votePost: (postId: string, voteType: 'upvote' | 'downvote') => Promise<{ score: number; upvotes: number; downvotes: number; myVote: 'upvote' | 'downvote' | null } | null>;
   fetchFriends: () => Promise<void>;
   sendFriendRequest: (userId: string) => Promise<boolean>;
   cancelFriendRequest: (userId: string) => Promise<boolean>;
@@ -121,6 +136,7 @@ interface LazerStoreState {
   hasSentRequest: (userId: string) => boolean;
   hasReceivedRequest: (userId: string) => FriendRequest | undefined;
   fetchTrendingTropes: () => Promise<void>;
+  fetchTrendingDiscussions: (trope?: string, limit?: number) => Promise<void>;
   fetchWatchingNow: () => Promise<void>;
   fetchSuggestions: () => Promise<void>;
   submitCheckIn: (title: string, episode: string, emoji: string, genre: string) => Promise<boolean>;
@@ -141,6 +157,7 @@ export const useLazerStore = create<LazerStoreState>((set, get) => ({
   friends: [], friendProfiles: [], friendRequests: [], sentRequests: [],
   myCommunities: [], exploreCommunities: [],
   trendingTropes: [],
+  trendingDiscussions: [],
   watchingNow: [],
   suggestions: [],
   notifications: [],
@@ -155,6 +172,19 @@ export const useLazerStore = create<LazerStoreState>((set, get) => ({
         set({ trendingTropes: data.data || [] });
       }
     } catch (e) { console.error('fetchTrendingTropes error', e); }
+  },
+
+  fetchTrendingDiscussions: async (trope?: string, limit = 20) => {
+    try {
+      const qs = new URLSearchParams();
+      if (trope) qs.set('trope', trope);
+      qs.set('limit', String(limit));
+      const res = await fetch(`${API}/api/v1/lazer/discussions/trending?${qs.toString()}`, { headers: authHeaders() });
+      if (res.ok) {
+        const data = await res.json();
+        set({ trendingDiscussions: data.data || [] });
+      }
+    } catch (e) { console.error('fetchTrendingDiscussions error', e); }
   },
 
   fetchWatchingNow: async () => {
@@ -324,6 +354,9 @@ export const useLazerStore = create<LazerStoreState>((set, get) => ({
           feedPosts: state.feedPosts.map(p =>
             p.id === postId ? { ...p, _count: { reactions: p._count?.reactions || 0, comments: (p._count?.comments || 0) + 1 } } : p
           ),
+          trendingDiscussions: state.trendingDiscussions.map(p =>
+            p.id === postId ? { ...p, _count: { reactions: p._count?.reactions || 0, comments: (p._count?.comments || 0) + 1 } } : p
+          ),
         }));
         return true;
       }
@@ -336,6 +369,11 @@ export const useLazerStore = create<LazerStoreState>((set, get) => ({
     set(state => ({
       comments: { ...state.comments, [postId]: (state.comments[postId] || []).filter(c => c.id !== commentId) },
       feedPosts: state.feedPosts.map(p =>
+        p.id === postId
+          ? { ...p, _count: { reactions: p._count?.reactions || 0, comments: Math.max(0, (p._count?.comments || 1) - 1) } }
+          : p
+      ),
+      trendingDiscussions: state.trendingDiscussions.map(p =>
         p.id === postId
           ? { ...p, _count: { reactions: p._count?.reactions || 0, comments: Math.max(0, (p._count?.comments || 1) - 1) } }
           : p
@@ -395,16 +433,89 @@ export const useLazerStore = create<LazerStoreState>((set, get) => ({
         const result = await res.json(); const r = result.data || result;
         set(state => ({
           feedPosts: state.feedPosts.map(p =>
-            p.id === postId ? { ...p, isLiked: r.liked, _count: { ...p._count!, reactions: r.reactionCount } } : p
+            p.id === postId ? { ...p, isLiked: r.liked, myVote: r.myVote, upvotes: r.upvotes, downvotes: r.downvotes, score: r.score, _count: { ...p._count!, reactions: r.reactionCount } } : p
           ),
           userPosts: state.userPosts.map(p =>
-            p.id === postId ? { ...p, isLiked: r.liked, _count: { ...p._count!, reactions: r.reactionCount } } : p
+            p.id === postId ? { ...p, isLiked: r.liked, myVote: r.myVote, upvotes: r.upvotes, downvotes: r.downvotes, score: r.score, _count: { ...p._count!, reactions: r.reactionCount } } : p
+          ),
+          trendingDiscussions: state.trendingDiscussions.map(p =>
+            p.id === postId ? { ...p, isLiked: r.liked, myVote: r.myVote, upvotes: r.upvotes, downvotes: r.downvotes, score: r.score, _count: { ...p._count!, reactions: r.reactionCount } } : p
           ),
         }));
         return r;
       }
       return null;
     } catch { return null; }
+  },
+
+  votePost: async (postId: string, voteType: 'upvote' | 'downvote') => {
+    const applyOptimistic = (p: LazerPost): LazerPost => {
+      if (p.id !== postId) return p;
+      const curVote = p.myVote ?? (p.isLiked ? 'upvote' : null);
+      let up = p.upvotes ?? p._count?.reactions ?? 0;
+      let down = p.downvotes ?? 0;
+      let nextVote: 'upvote' | 'downvote' | null = voteType;
+
+      if (curVote === voteType) {
+        nextVote = null;
+        if (voteType === 'upvote') up = Math.max(0, up - 1);
+        else down = Math.max(0, down - 1);
+      } else {
+        if (curVote === 'upvote') up = Math.max(0, up - 1);
+        if (curVote === 'downvote') down = Math.max(0, down - 1);
+        if (voteType === 'upvote') up += 1;
+        else down += 1;
+      }
+
+      return {
+        ...p,
+        myVote: nextVote,
+        isLiked: nextVote === 'upvote',
+        upvotes: up,
+        downvotes: down,
+        score: up - down,
+        _count: { reactions: up, comments: p._count?.comments || 0, forks: p._count?.forks },
+      };
+    };
+
+    set(state => ({
+      feedPosts: state.feedPosts.map(applyOptimistic),
+      userPosts: state.userPosts.map(applyOptimistic),
+      trendingDiscussions: state.trendingDiscussions.map(applyOptimistic),
+    }));
+
+    try {
+      const res = await fetch(`${API}/api/v1/lazer/posts/reactions`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ postId, voteType }),
+      });
+      if (res.ok) {
+        const result = await res.json();
+        const r = result.data || result;
+        const applyServer = (p: LazerPost): LazerPost =>
+          p.id === postId
+            ? {
+                ...p,
+                myVote: r.myVote,
+                isLiked: r.liked,
+                upvotes: r.upvotes,
+                downvotes: r.downvotes,
+                score: r.score,
+                _count: { reactions: r.reactionCount, comments: p._count?.comments || 0, forks: p._count?.forks },
+              }
+            : p;
+        set(state => ({
+          feedPosts: state.feedPosts.map(applyServer),
+          userPosts: state.userPosts.map(applyServer),
+          trendingDiscussions: state.trendingDiscussions.map(applyServer),
+        }));
+        return r;
+      }
+      return null;
+    } catch {
+      return null;
+    }
   },
 
   fetchFriends: async () => {

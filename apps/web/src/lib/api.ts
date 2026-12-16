@@ -168,6 +168,15 @@ export const lazerApi = {
   getFeed: (cursor?: string, communityId?: string) => 
     api.get<any[]>(`/lazer/feed?${cursor ? `cursor=${cursor}&` : ''}${communityId ? `communityId=${communityId}` : ''}`),
   createPost: (data: any) => api.post('/lazer/posts', data),
+  votePost: (postId: string, voteType: 'upvote' | 'downvote') =>
+    api.post<{ liked: boolean; myVote: 'upvote' | 'downvote' | null; upvotes: number; downvotes: number; score: number; reactionCount: number }>('/lazer/posts/reactions', { postId, voteType }),
+  getTrendingDiscussions: (trope?: string, limit = 20, scope: 'all' | 'network' | 'communities' = 'all') => {
+    const qs = new URLSearchParams();
+    if (trope) qs.set('trope', trope);
+    qs.set('limit', String(limit));
+    qs.set('scope', scope);
+    return api.get<any[]>(`/lazer/discussions/trending?${qs.toString()}`);
+  },
   
   // Communities
   getMyCommunities: () => api.get<any[]>('/lazer/communities/my'),

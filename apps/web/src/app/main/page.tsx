@@ -7,13 +7,14 @@ import { useAuthStore } from '@/store/auth.store';
 import { useLazerStore } from '@/store/lazer.store';
 import { useChatStore } from '@/store/chat.store';
 import { useNotificationStore } from '@/store/useNotificationStore';
-import { api } from '@/lib/api';
+import { api, resolveUrl } from '@/lib/api';
 import AmbientCustomizer, { AmbientSettings, CustomText, DEFAULT_SETTINGS } from './AmbientCustomizer';
 import { WidgetHub } from './WidgetHub';
+import { AlphaOnboardingWizard } from '@/components/features/onboarding/AlphaOnboardingWizard';
 
 const ALPHA_MODULES = [
   { id: 'lazer',     label: 'Lazer',     emoji: '🎮', color: '#22c55e', path: '/main/lazer',     desc: 'Feed social · Reações · Comunidades' },
-  { id: 'creator',   label: 'Creator',   emoji: '✍️',  color: '#a855f7', path: '/main/creator',   desc: 'Artigos · Portfólio' },
+  { id: 'creator',   label: 'Creator',   emoji: '✍️', color: '#a855f7', path: '/main/creator',   desc: 'Artigos · Portfólio' },
   { id: 'developer', label: 'Developer', emoji: '💻', color: '#3b82f6', path: '/main/developer', desc: 'Projetos · Ficheiros' },
   { id: 'community', label: 'Community', emoji: '🏘️', color: '#f97316', path: '/main/community', desc: 'Servidores · Canais' },
   { id: 'alpha-ai',  label: 'Minha IA',  emoji: '🤖', color: '#ec4899', path: '/main/alpha-ai',  desc: 'Alpha Core · Assistente' },
@@ -362,7 +363,7 @@ function StatsBar({ glass, postCount, friendCount, communityCount, notifCount }:
 }
 
 // ─── User Card ────────────────────────────────────────────────────────────────
-function UserCard({ user, accent, glass, onLogout }: any) {
+function UserCard({ user, accent, glass, onLogout, onOpenOnboarding }: any) {
   const p = user?.profile;
   const name = p?.displayName||p?.username||'Alpha';
   return (
@@ -370,7 +371,7 @@ function UserCard({ user, accent, glass, onLogout }: any) {
       <div style={{...glass,padding:'12px 14px'}}>
         <div style={{display:'flex',alignItems:'center',gap:10}}>
           {p?.avatarUrl
-            ? <img src={p.avatarUrl} alt={name} style={{width:38,height:38,borderRadius:'50%',objectFit:'cover',border:`2px solid ${accent}`}}/>
+            ? <img src={resolveUrl(p.avatarUrl)} alt={name} style={{width:38,height:38,borderRadius:'50%',objectFit:'cover',border:`2px solid ${accent}`}}/>
             : <div style={{width:38,height:38,borderRadius:'50%',background:accent,display:'flex',alignItems:'center',justifyContent:'center',fontSize:15,fontWeight:800,color:'#fff'}}>{name.slice(0,2).toUpperCase()}</div>
           }
           <div style={{flex:1,overflow:'hidden'}}>
@@ -392,6 +393,13 @@ function UserCard({ user, accent, glass, onLogout }: any) {
           <div style={{width:26,height:26,borderRadius:6,background:'#1db954',display:'flex',alignItems:'center',justifyContent:'center',fontSize:12,flexShrink:0}}>♫</div>
           <div style={{flex:1,overflow:'hidden'}}><div style={{fontSize:10,fontWeight:600,color:'#fff',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{p.listening}</div><div style={{fontSize:9,color:'rgba(255,255,255,0.4)'}}>A ouvir agora</div></div>
         </div>
+      )}
+      {onOpenOnboarding && (
+        <button onClick={onOpenOnboarding} style={{...glass,padding:'8px 14px',border:`1px solid ${accent}40`,cursor:'pointer',fontSize:11,color:'#fff',fontWeight:700,textAlign:'center',transition:'all 0.2s'}}
+          onMouseEnter={e=>{(e.currentTarget as HTMLElement).style.background=`${accent}25`}}
+          onMouseLeave={e=>{(e.currentTarget as HTMLElement).style.background='rgba(255,255,255,0.06)'}}>
+          ✨ Assistente de Perfil
+        </button>
       )}
       <button onClick={onLogout} style={{...glass,padding:'8px 14px',border:'1px solid rgba(239,68,68,0.2)',cursor:'pointer',fontSize:11,color:'rgba(239,68,68,0.7)',fontWeight:600,textAlign:'center',transition:'all 0.2s'}}
         onMouseEnter={e=>{(e.currentTarget as HTMLElement).style.background='rgba(239,68,68,0.15)'}}
@@ -481,7 +489,7 @@ function AmbientBackground({ settings, bannerUrl, parallax }: { settings: Ambien
 
   const renderMedia = () => {
     if (settings.wallpaperType === 'banner' && bannerUrl) {
-      return <img src={bannerUrl} alt="" style={mediaStyle}/>;
+      return <img src={resolveUrl(bannerUrl)} alt="" style={mediaStyle}/>;
     }
     if ((settings.wallpaperType === 'image' || settings.wallpaperType === 'video') && settings.wallpaperUrl) {
       return settings.wallpaperType === 'video'
@@ -557,6 +565,8 @@ export default function AmbientePage() {
   const [mounted, setMounted] = useState(false);
   const [customizerOpen, setCustomizerOpen] = useState(false);
   const [widgetHubOpen, setWidgetHubOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const onboardingCheckedRef = useRef(false);
   const [isEditMode, setIsEditMode] = useState(false);
   const [settings, setSettings] = useState<AmbientSettings>(DEFAULT_SETTINGS);
   const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
@@ -564,6 +574,30 @@ export default function AmbientePage() {
   const profile = user?.profile;
   const activeModes = profile?.activeModes ?? [];
   const name = profile?.displayName||profile?.username||'Alpha';
+
+  // Auto-open Onboarding Wizard after registration (?onboarding=1) or for unconfigured accounts
+  useEffect(() => {
+    if (!user?.id || onboardingCheckedRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const forced = params.get('onboarding') === '1';
+    const isFreshAccount =
+      !profile?.lazerData?.onboardingCompleted &&
+      !profile?.bio &&
+      !profile?.nameColor &&
+      (!profile?.activeModes || profile.activeModes.length === 0);
+
+    if (forced || isFreshAccount) {
+      onboardingCheckedRef.current = true;
+      setOnboardingOpen(true);
+      if (forced) {
+        params.delete('onboarding');
+        const nextUrl = params.toString() ? `${window.location.pathname}?${params.toString()}` : window.location.pathname;
+        window.history.replaceState({}, '', nextUrl);
+      }
+    } else {
+      onboardingCheckedRef.current = true;
+    }
+  }, [user?.id, profile]);
 
   // Load settings: localStorage > profile accent
   useEffect(() => {
@@ -733,7 +767,7 @@ export default function AmbientePage() {
           defaultPos={settings.widgetPositions?.userCard || { x: 84, y: 2.5 }}
           onPosChange={pos => setSettings(s => ({ ...s, widgetPositions: { ...(s.widgetPositions || DEFAULT_SETTINGS.widgetPositions), userCard: pos } }))}
         >
-          <UserCard user={user} accent={accent} glass={widgetGlass} onLogout={logout}/>
+          <UserCard user={user} accent={accent} glass={widgetGlass} onLogout={logout} onOpenOnboarding={() => setOnboardingOpen(true)}/>
         </DraggableWidget>
       )}
 
@@ -908,6 +942,14 @@ export default function AmbientePage() {
         onClose={() => setWidgetHubOpen(false)}
         settings={settings}
         update={(p) => setSettings(s => ({ ...s, ...p }))}
+      />
+
+      {/* Sequential Onboarding Wizard */}
+      <AlphaOnboardingWizard
+        open={onboardingOpen}
+        onClose={() => setOnboardingOpen(false)}
+        onApplyAmbient={(patch) => setSettings(s => ({ ...s, ...patch }))}
+        onNavigate={(path) => router.push(path)}
       />
     </div>
   );

@@ -191,6 +191,30 @@ export class MusicService {
     return track;
   }
 
+  async updateTrack(trackId: string, userId: string, data: {
+    title?: string;
+    artist?: string;
+    album?: string;
+    genre?: string;
+    coverUrl?: string;
+    lyrics?: any;
+  }) {
+    const track = await this.prisma.lazerTrack.findUnique({ where: { id: trackId } });
+    if (!track) throw new NotFoundException('Track not found');
+    if (track.authorId !== userId) throw new ForbiddenException();
+    return this.prisma.lazerTrack.update({
+      where: { id: trackId },
+      data: {
+        ...(data.title !== undefined && { title: data.title }),
+        ...(data.artist !== undefined && { artist: data.artist }),
+        ...(data.album !== undefined && { album: data.album }),
+        ...(data.genre !== undefined && { genre: data.genre }),
+        ...(data.coverUrl !== undefined && { coverUrl: data.coverUrl }),
+        ...(data.lyrics !== undefined && { lyrics: data.lyrics }),
+      },
+    });
+  }
+
   async deleteTrack(trackId: string, userId: string) {
     const track = await this.prisma.lazerTrack.findUnique({ where: { id: trackId } });
     if (!track) throw new NotFoundException('Track not found');
@@ -353,5 +377,57 @@ export class MusicService {
     const dest = path.join(dir, filename);
     fs.writeFileSync(dest, file.buffer);
     return `/uploads/music/${userId}/covers/${filename}`;
+  }
+
+  // ── ARTISTS REGISTRY ────────────────────────────────────────────────────────
+
+  private getArtistsFilePath() {
+    const dir = path.join(process.cwd(), 'uploads', 'music', 'data');
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    return path.join(dir, 'registered_artists.json');
+  }
+
+  getRegisteredArtists(): Array<{ id: string; name: string; avatarUrl?: string; genre?: string; bio?: string; createdAt: string }> {
+    try {
+      const file = this.getArtistsFilePath();
+      if (!fs.existsSync(file)) return [];
+      const content = fs.readFileSync(file, 'utf8');
+      return JSON.parse(content) || [];
+    } catch {
+      return [];
+    }
+  }
+
+  saveArtist(dto: { name: string; avatarUrl?: string; genre?: string; bio?: string }) {
+    const list = this.getRegisteredArtists();
+    const existingIndex = list.findIndex(a => a.name.trim().toLowerCase() === dto.name.trim().toLowerCase());
+    const now = new Date().toISOString();
+    const id = existingIndex >= 0 ? list[existingIndex].id : `artist_${Date.now()}`;
+    const artist = {
+      id,
+      name: dto.name.trim(),
+      avatarUrl: dto.avatarUrl || (existingIndex >= 0 ? list[existingIndex].avatarUrl : undefined),
+      genre: dto.genre || (existingIndex >= 0 ? list[existingIndex].genre : undefined),
+      bio: dto.bio || (existingIndex >= 0 ? list[existingIndex].bio : undefined),
+      createdAt: existingIndex >= 0 ? list[existingIndex].createdAt : now,
+      updatedAt: now,
+    };
+    if (existingIndex >= 0) {
+      list[existingIndex] = artist;
+    } else {
+      list.unshift(artist);
+    }
+    fs.writeFileSync(this.getArtistsFilePath(), JSON.stringify(list, null, 2), 'utf8');
+    return artist;
+  }
+
+  saveArtistAvatarUpload(file: Express.Multer.File): string {
+    const dir = path.join(process.cwd(), 'uploads', 'music', 'artists');
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const ext = path.extname(file.originalname) || '.jpg';
+    const filename = `artist_${Date.now()}${ext}`;
+    const dest = path.join(dir, filename);
+    fs.writeFileSync(dest, file.buffer);
+    return `/uploads/music/artists/${filename}`;
   }
 }
