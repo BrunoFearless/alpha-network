@@ -8,9 +8,10 @@ import {
   HttpCode, HttpStatus,
 } from '@nestjs/common';
 import { Response } from 'express';
-import { AlphaCoreService, ALLOWED_ACTIONS } from './alpha-core.service';
+import { AlphaCoreService, ALLOWED_ACTIONS, GROQ_MODELS } from './alpha-core.service';
 import { AlphaAIService } from './alpha-ai.service';
 import { SocialContextService } from './social-context.service';
+import { AlphaMemoryService } from './memory.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 
@@ -29,6 +30,10 @@ class ChatDto {
   @IsArray()
   @IsOptional()
   tools?: any[];
+
+  @IsString()
+  @IsOptional()
+  model?: string;
 }
 
 class RequestActionDto {
@@ -75,7 +80,21 @@ export class AlphaCoreController {
     private readonly alphaCoreService: AlphaCoreService,
     private readonly alphaAIService: AlphaAIService,
     private readonly socialContextService: SocialContextService,
+    private readonly memoryService: AlphaMemoryService,
   ) {}
+
+  // ── Models ─────────────────────────────────────────────────────────────
+
+  @Get('models')
+  getModels() {
+    return {
+      success: true,
+      data: {
+        defaultModel: process.env.GROQ_MODEL || 'openai/gpt-oss-20b',
+        models: GROQ_MODELS,
+      },
+    };
+  }
 
   // ── Chat proxy (protege a API key no servidor) ─────────────────────────
 
@@ -105,7 +124,6 @@ export class AlphaCoreController {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
-    res.setHeader('Access-Control-Allow-Origin', '*');
     res.flushHeaders();
 
     let finalSystemPrompt = dto.systemPrompt;
@@ -117,10 +135,10 @@ export class AlphaCoreController {
       if (myAI && myAI.isActive) {
         isPersonalAI = true;
         const aiPrompt = this.alphaAIService.buildSystemPrompt(myAI);
-        const toolsRule = `\n\n### REGRAS ESTritas DE FERRAMENTAS (TOOLS)
-1. Estás numa conversa normal. NUNCA tentes usar ferramentas a não ser que o utilizador DÊ UMA ORDEM CLARA (ex: "Muda o meu status para X" ou "Cria um post a dizer Y").
-2. Se o utilizador apenas comentar o seu estado ou fizer uma pergunta, RESPONDE SEMPRE APENAS COM TEXTO.
-3. Se o sistema te devolver um erro de permissão, não quebres a tua personalidade. Responde naturalmente ou diz ao utilizador que ele precisa de ativar a permissão nas definições, mas sempre com a tua voz e personalidade.`;
+        const toolsRule = `\n\n### USO DE FERRAMENTAS
+- Usa ferramentas (tools) apenas quando o utilizador pedir explicitamente uma ação concreta na plataforma (por exemplo: atualizar perfil, criar/apagar publicação, gerir amizades ou consultar dados permitidos).
+- Em conversas normais, perguntas ou comentários, responde apenas com texto natural na tua própria voz.
+- Se uma ação falhar ou precisar de permissão adicional, explica a situação de forma natural e no teu estilo, sem quebrar a tua personalidade.`;
 
         // Inject live social context so the AI knows the user's network state
         let socialContext = '';
@@ -130,13 +148,31 @@ export class AlphaCoreController {
           console.error('[AlphaCoreController] Erro ao obter contexto social:', e);
         }
 
-        finalSystemPrompt = aiPrompt + toolsRule + (socialContext ? `\n\n---\n\n${socialContext}` : '');
-
-        // Save the user's last message to history
+        // Inject relevant persistent memories (Fase 4)
+        let memoryContext = '';
         const lastUserMsg = dto.messages[dto.messages.length - 1];
-        if (lastUserMsg && lastUserMsg.role === 'user') {
+        if (myAI.memoryEnabled && lastUserMsg?.role === 'user') {
+          try {
+            const memories = await this.memoryService.getRelevantMemories(myAI.id, lastUserMsg.content);
+            if (memories.length > 0) {
+              memoryContext = `\n\n### MEMÓRIAS PERSISTENTES\nFactos que já guardaste sobre este utilizador:\n${memories
+                .map((m) => `- (${m.type}) ${m.content}`)
+                .join('\n')}`;
+            }
+          } catch (e) {
+            console.error('[AlphaCoreController] Erro ao obter memórias:', e);
+          }
+
+          // Save the user's last message to history & extract new facts asynchronously
           await this.alphaAIService.saveMessage(user.id, 'user', lastUserMsg.content);
+          this.memoryService.extractAndSaveFacts(myAI.id, lastUserMsg.content).catch(() => {});
         }
+
+        finalSystemPrompt =
+          aiPrompt +
+          toolsRule +
+          memoryContext +
+          (socialContext ? `\n\n---\n\n${socialContext}` : '');
       }
     } catch (e) {
       console.error('[AlphaCoreController] Erro ao buscar/salvar IA pessoal:', e);
@@ -150,6 +186,7 @@ export class AlphaCoreController {
         dto.messages,
         finalSystemPrompt,
         dto.tools,
+        dto.model,
       )) {
         if (event.type === 'text') {
           assistantContent += event.text;
@@ -273,6 +310,31 @@ export class AlphaCoreController {
   ) {
     const result = await this.alphaCoreService.revertAction(user.id, actionId);
     return { success: true, data: result };
+  }
+
+  // ── Autonomia Proativa / Livre Arbítrio ───────────────────────────────
+
+  /** POST /api/v1/alpha/autonomy/think — Dispara um ciclo de decisão autónoma da IA */
+  @Post('autonomy/think')
+  @HttpCode(HttpStatus.OK)
+  async triggerAutonomousThink(
+    @CurrentUser() user: { id: string },
+    @Body() body: { model?: string },
+  ) {
+    const decision = await this.alphaCoreService.runAutonomousCycle(user.id, body?.model);
+    return { success: true, data: decision };
+  }
+
+  /** GET /api/v1/alpha/autonomy/log — Histórico de decisões e ações da IA */
+  @Get('autonomy/log')
+  async getAutonomousLog(
+    @CurrentUser() user: { id: string },
+    @Query('limit') limit?: string,
+  ) {
+    const raw = limit ? parseInt(limit, 10) : 30;
+    const safeLimit = Number.isFinite(raw) ? Math.min(Math.max(raw, 1), 60) : 30;
+    const log = await this.alphaCoreService.getAutonomousLog(user.id, safeLimit);
+    return { success: true, data: log };
   }
 
   // ── History ────────────────────────────────────────────────────────────

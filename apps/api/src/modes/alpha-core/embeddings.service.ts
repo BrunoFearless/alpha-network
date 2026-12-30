@@ -3,31 +3,35 @@ import { Injectable, OnModuleInit } from '@nestjs/common';
 @Injectable()
 export class EmbeddingsService implements OnModuleInit {
   private pipeline: any;
-  private initPromise: Promise<void>;
-
-  constructor() {
-    this.initPromise = this.initModel();
-  }
+  private initPromise: Promise<void> | null = null;
+  private initFailed = false;
 
   async onModuleInit() {
-    await this.initPromise;
+    // Lazy initialization on first use keeps API startup fast and avoids crashes
   }
 
   private async initModel() {
-    try {
-      const { pipeline } = await (eval('import("@xenova/transformers")') as Promise<any>);
-      this.pipeline = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
-      console.log('[EmbeddingsService] Modelo local carregado com sucesso.');
-    } catch (e: any) {
-      console.error('[EmbeddingsService] Erro ao carregar modelo local (pode ser falta de Sharp/C++ no Windows). Usaremos fallback Together AI:', e.message);
+    if (this.pipeline || this.initFailed) return;
+    if (!this.initPromise) {
+      this.initPromise = (async () => {
+        try {
+          const { pipeline } = await (eval('import("@xenova/transformers")') as Promise<any>);
+          this.pipeline = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
+          console.log('[EmbeddingsService] Modelo local carregado com sucesso.');
+        } catch (e: any) {
+          this.initFailed = true;
+          console.warn('[EmbeddingsService] Modelo local indisponível — a usar fallback keyword/Together:', e?.message);
+        }
+      })();
     }
+    await this.initPromise;
   }
 
   async generate(text: string): Promise<number[]> {
-    if (!this.pipeline) {
-      await this.initPromise;
+    if (!this.pipeline && !this.initFailed) {
+      await this.initModel();
     }
-    
+
     if (!this.pipeline) {
       return this.generateTogether(text);
     }

@@ -7,7 +7,18 @@ import { Avatar } from '@/components/ui';
 import { DisplayName } from '@/components/ui/DisplayName';
 import { useAuthStore } from '@/store/auth.store';
 import { useLazerStore } from '@/store/lazer.store';
-import { DiscussionThreadModal } from './DiscussionThreadModal';
+import {
+  DiscussionThreadModal,
+  ArrowUpIcon,
+  ArrowDownIcon,
+  GlassConfirmModal,
+  PencilIcon,
+  PinIcon,
+  TrashIcon,
+  MoreDotsIcon,
+} from './DiscussionThreadModal';
+import { AdvancedPostModal } from '../modals/AdvancedPostModal';
+import { PostFrameRenderer, parsePostMetadata } from '../home/PostFrameStyles';
 
 // ─── Interfaces ───────────────────────────────────────────────────────────────
 export interface LazerCommunityViewProps {
@@ -48,6 +59,7 @@ interface CommunityPost {
   downvotes?: number;
   score?: number;
   myVote?: 'upvote' | 'downvote' | null;
+  isPinned?: boolean;
   createdAt: string;
   tropes?: any[];
 }
@@ -123,7 +135,7 @@ export function LazerCommunityView({
   onProfileClick,
 }: LazerCommunityViewProps) {
   const { user: authUser } = useAuthStore() as any;
-  const { comments: storeComments } = useLazerStore();
+  const { comments: storeComments, createPost, editPost, deletePost, pinPost } = useLazerStore();
 
   // States
   const [communities, setCommunities] = useState<LazerCommunity[]>([]);
@@ -137,6 +149,12 @@ export function LazerCommunityView({
   const [sortBy, setSortBy] = useState<'hot' | 'top' | 'new'>('hot');
   const [activeTropeFilter, setActiveTropeFilter] = useState<string | null>(null);
   const [openThreadPostId, setOpenThreadPostId] = useState<string | null>(null);
+  const [openThreadEditing, setOpenThreadEditing] = useState(false);
+  const [openPostMenuId, setOpenPostMenuId] = useState<string | null>(null);
+  const [pendingDeletePostId, setPendingDeletePostId] = useState<string | null>(null);
+  const [deletingPost, setDeletingPost] = useState(false);
+  const [showStudioModal, setShowStudioModal] = useState(false);
+  const [editingStudioPost, setEditingStudioPost] = useState<CommunityPost | null>(null);
 
   // Creator / Post states
   const [postTitle, setPostTitle] = useState('');
@@ -166,6 +184,12 @@ export function LazerCommunityView({
 
   // Refs
   const postFileRef = useRef<HTMLInputElement>(null);
+  const hasAutoSelectedRef = useRef(false);
+  const selectedCommunityIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    selectedCommunityIdRef.current = selectedCommunity?.id ?? null;
+  }, [selectedCommunity]);
 
   // Fetch real communities from API
   const fetchCommunities = useCallback(async () => {
@@ -185,11 +209,17 @@ export function LazerCommunityView({
 
       setCommunities(all);
 
+      const currentId = selectedCommunityIdRef.current;
       if (initialCommunityId) {
         const found = all.find((x: any) => x.id === initialCommunityId);
         if (found) setSelectedCommunity(found);
-      } else if (!selectedCommunity && all.length > 0) {
-        // Select the first community user is in or the first overall
+        hasAutoSelectedRef.current = true;
+      } else if (currentId) {
+        const updated = all.find((x: any) => x.id === currentId);
+        if (updated) setSelectedCommunity(updated);
+      } else if (!hasAutoSelectedRef.current && all.length > 0) {
+        hasAutoSelectedRef.current = true;
+        // Select the first community user is in or the first overall on initial load only
         const firstMy = all.find((c: any) => c.role !== 'none') || all[0];
         setSelectedCommunity(firstMy);
       }
@@ -198,7 +228,7 @@ export function LazerCommunityView({
     } finally {
       setLoading(false);
     }
-  }, [initialCommunityId, selectedCommunity]);
+  }, [initialCommunityId]);
 
   useEffect(() => {
     fetchCommunities();
@@ -211,6 +241,7 @@ export function LazerCommunityView({
       const data = Array.isArray(res.data) ? res.data : Array.isArray(res) ? res : [];
       const mapped = data.map((p: any) => ({
         ...p,
+        authorId: p.authorId || p.author?.id,
         reactions: p.upvotes ?? p._count?.reactions ?? 0,
         upvotes: p.upvotes ?? p._count?.reactions ?? 0,
         downvotes: p.downvotes ?? 0,
@@ -457,19 +488,22 @@ export function LazerCommunityView({
     }
 
     const nowMs = Date.now();
-    if (sortBy === 'top') {
-      list.sort((a, b) => (b.score ?? b.reactions ?? 0) - (a.score ?? a.reactions ?? 0));
-    } else if (sortBy === 'hot') {
-      list.sort((a, b) => {
+    list.sort((a, b) => {
+      if (Boolean(a.isPinned) !== Boolean(b.isPinned)) {
+        return a.isPinned ? -1 : 1;
+      }
+      if (sortBy === 'top') {
+        return (b.score ?? b.reactions ?? 0) - (a.score ?? a.reactions ?? 0);
+      }
+      if (sortBy === 'hot') {
         const scoreA = ((a.score ?? a.reactions ?? 0) * 2 + (a.comments || 0) * 3 + 1) /
           Math.pow(Math.max(0, (nowMs - new Date(a.createdAt).getTime()) / 3_600_000) + 2, 1.15);
         const scoreB = ((b.score ?? b.reactions ?? 0) * 2 + (b.comments || 0) * 3 + 1) /
           Math.pow(Math.max(0, (nowMs - new Date(b.createdAt).getTime()) / 3_600_000) + 2, 1.15);
         return scoreB - scoreA;
-      });
-    } else {
-      list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-    }
+      }
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    });
 
     return list;
   }, [posts, activeChannel, activeTropeFilter, sortBy]);
@@ -1046,7 +1080,31 @@ export function LazerCommunityView({
                                   : 'bg-white/5 hover:bg-white/10 text-white/70 hover:text-white border-white/10'
                               }`}
                             >
-                              🎨 <span>Estilo do Título</span>
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M12 20h9" />
+                                <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z" />
+                              </svg>
+                              <span>Estilo</span>
+                            </button>
+
+                            {/* Alpha Studio Full Composer Button */}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingStudioPost(null);
+                                setShowStudioModal(true);
+                              }}
+                              className="px-3 py-1.5 rounded-full border text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer hover:scale-[1.03] active:scale-95 text-white"
+                              style={{
+                                background: `${activeAccent}28`,
+                                borderColor: `${activeAccent}66`,
+                              }}
+                              title="Abrir Alpha Studio com molduras, marcas de água, cores e música"
+                            >
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M12 3l1.9 5.8H20l-4.9 3.6 1.9 5.8L12 14.6l-5 3.6 1.9-5.8L4 8.8h6.1z" />
+                              </svg>
+                              <span>Alpha Studio</span>
                             </button>
                           </div>
 
@@ -1171,9 +1229,28 @@ export function LazerCommunityView({
                         filteredPosts.map((post) => {
                           const fontData =
                             PREMIUM_FONTS.find((f) => f.id === post.titleFont) || PREMIUM_FONTS[0];
-                          const lines = post.content.split('\n');
+                          const parsedMeta = parsePostMetadata(post.content || '');
+                          const cleanContent = parsedMeta.cleanContent || '';
+                          const hasStyledFrame =
+                            parsedMeta.frameStyle !== 'standard' ||
+                            Boolean(parsedMeta.watermark) ||
+                            (parsedMeta.watermarkAnim && parsedMeta.watermarkAnim !== 'none');
+                          const lines = cleanContent.split('\n');
                           const title = lines[0];
                           const body = lines.slice(1).join('\n');
+                          let postMediaItems: string[] = [];
+                          if (post.imageUrl) {
+                            if (post.imageUrl.startsWith('[')) {
+                              try {
+                                const parsed = JSON.parse(post.imageUrl);
+                                postMediaItems = Array.isArray(parsed) ? parsed : [post.imageUrl];
+                              } catch {
+                                postMediaItems = [post.imageUrl];
+                              }
+                            } else {
+                              postMediaItems = [post.imageUrl];
+                            }
+                          }
                           const liveCommentsCount = storeComments[post.id]?.length ?? post.comments;
                           const myVote = post.myVote ?? (post.isLiked ? 'upvote' : null);
                           const score =
@@ -1184,154 +1261,254 @@ export function LazerCommunityView({
                           return (
                             <div
                               key={post.id}
-                              onClick={() => setOpenThreadPostId(post.id)}
-                              className="p-4 sm:p-5 rounded-[2rem] bg-white/[0.03] hover:bg-white/[0.055] border border-white/10 backdrop-blur-xl shadow-lg transition-all duration-300 hover:border-white/25 cursor-pointer flex gap-3 sm:gap-4"
+                              onClick={() => {
+                                setOpenPostMenuId(null);
+                                setOpenThreadEditing(false);
+                                setOpenThreadPostId(post.id);
+                              }}
+                              className="p-4 sm:p-5 rounded-3xl bg-white/[0.03] hover:bg-white/[0.055] border border-white/10 backdrop-blur-xl shadow-lg transition-all duration-200 hover:border-white/25 cursor-pointer flex flex-col gap-2.5"
                             >
-                              {/* Left Reddit Upvote / Downvote Rail */}
-                              <div
-                                onClick={(e) => e.stopPropagation()}
-                                className="flex flex-col items-center gap-1 pt-0.5 shrink-0"
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => handleVote(post.id, 'upvote')}
-                                  className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center text-xs font-black transition-all cursor-pointer border ${
-                                    myVote === 'upvote'
-                                      ? 'text-black border-transparent shadow-lg scale-105'
-                                      : 'border-white/10 bg-white/5 text-white/50 hover:text-white hover:bg-white/10'
-                                  }`}
-                                  style={myVote === 'upvote' ? { background: '#22c55e' } : undefined}
-                                  title="Upvote"
+                              {/* Post Author Bar */}
+                              <div className="flex items-center justify-between gap-2">
+                                <div
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onProfileClick?.(post.authorId);
+                                  }}
+                                  className="flex items-center gap-2.5 cursor-pointer group min-w-0"
                                 >
-                                  ▲
-                                </button>
-                                <span
-                                  className={`text-xs sm:text-sm font-black tabular-nums ${
-                                    myVote === 'upvote'
-                                      ? 'text-emerald-400'
-                                      : myVote === 'downvote'
-                                      ? 'text-rose-400'
-                                      : 'text-white'
-                                  }`}
-                                >
-                                  {score}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => handleVote(post.id, 'downvote')}
-                                  className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center text-xs font-black transition-all cursor-pointer border ${
-                                    myVote === 'downvote'
-                                      ? 'bg-rose-500 text-white border-transparent shadow-lg scale-105'
-                                      : 'border-white/10 bg-white/5 text-white/50 hover:text-white hover:bg-white/10'
-                                  }`}
-                                  title="Downvote"
-                                >
-                                  ▼
-                                </button>
-                              </div>
-
-                              {/* Right Thread Card Content */}
-                              <div className="flex-1 min-w-0">
-                                {/* Post Author Bar */}
-                                <div className="flex items-center justify-between mb-2.5">
-                                  <div
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onProfileClick?.(post.authorId);
-                                    }}
-                                    className="flex items-center gap-2.5 cursor-pointer group"
-                                  >
-                                    <Avatar
-                                      src={post.authorAvatar || undefined}
-                                      name={post.authorName}
-                                      className="w-8 h-8 rounded-full border border-white/15"
-                                    />
-                                    <div className="min-w-0">
-                                      <h4 className="text-xs font-black text-white group-hover:underline truncate">
-                                        {post.authorName}
-                                      </h4>
-                                      <p className="text-[10px] text-white/40 truncate">
-                                        @{post.authorHandle} · {timeAgo(post.createdAt)}
-                                      </p>
-                                    </div>
+                                  <Avatar
+                                    src={post.authorAvatar || undefined}
+                                    name={post.authorName}
+                                    className="w-7 h-7 rounded-full border border-white/15 shrink-0"
+                                  />
+                                  <div className="flex items-center gap-1.5 min-w-0 text-xs">
+                                    <span className="font-black text-white group-hover:underline truncate">
+                                      {post.authorName}
+                                    </span>
+                                    <span className="text-[11px] text-white/40 truncate">
+                                      u/{post.authorHandle} · {timeAgo(post.createdAt)}
+                                    </span>
                                   </div>
                                 </div>
 
-                                {/* Title with Styled Font */}
-                                <div
-                                  className="text-base sm:text-xl font-black tracking-tight mb-1.5 leading-snug break-words"
-                                  style={{
-                                    fontFamily: fontData.family,
-                                    color: post.titleColor || '#ffffff',
-                                  }}
-                                >
-                                  <EmojiRenderer content={title} emojiSize={20} />
-                                </div>
-
-                                {/* Body */}
-                                {body && (
-                                  <p className="text-xs sm:text-sm text-white/80 leading-relaxed whitespace-pre-wrap line-clamp-4 mb-3 break-words">
-                                    <EmojiRenderer content={body} emojiSize={18} />
-                                  </p>
-                                )}
-
-                                {/* Tropes badges */}
-                                {post.tropes && post.tropes.length > 0 && (
-                                  <div className="flex flex-wrap gap-1.5 mb-3">
-                                    {post.tropes.map((t: any) => (
+                                <div className="flex items-center gap-2 shrink-0 relative">
+                                  {post.isPinned && (
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/30 text-amber-300 text-[10px] font-black">
+                                      <PinIcon filled size={11} />
+                                      <span>Fixado</span>
+                                    </span>
+                                  )}
+                                  {authUser?.id && authUser.id === (post.authorId || (post as any).author?.id) && (
+                                    <>
                                       <button
-                                        key={t.id}
                                         type="button"
                                         onClick={(e) => {
                                           e.stopPropagation();
-                                          setActiveTropeFilter(t.name);
+                                          setOpenPostMenuId((prev) => (prev === post.id ? null : post.id));
                                         }}
-                                        className="px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider text-white/90 border border-white/15 cursor-pointer hover:scale-105 transition-transform"
-                                        style={{ background: `${activeAccent}25` }}
+                                        className="w-7 h-7 rounded-full flex items-center justify-center border border-white/10 bg-white/[0.04] text-white/75 hover:text-white hover:bg-white/10 transition-all cursor-pointer shrink-0"
+                                        title="Opções da discussão"
                                       >
-                                        {t.iconEmoji} #{t.name}
+                                        <MoreDotsIcon size={15} />
                                       </button>
-                                    ))}
-                                  </div>
-                                )}
+                                      {openPostMenuId === post.id && (
+                                        <div
+                                          onClick={(e) => e.stopPropagation()}
+                                          className="absolute right-0 top-8 z-30 min-w-[160px] rounded-2xl bg-[#11131d]/95 border border-white/15 shadow-2xl p-1.5 flex flex-col gap-0.5 backdrop-blur-xl"
+                                        >
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setOpenPostMenuId(null);
+                                              setEditingStudioPost(post);
+                                              setShowStudioModal(true);
+                                            }}
+                                            className="w-full text-left px-3 py-2 rounded-xl text-xs font-bold text-white/85 hover:bg-white/10 transition-colors cursor-pointer flex items-center gap-2.5"
+                                          >
+                                            <PencilIcon size={14} />
+                                            <span>Editar no Studio</span>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={async () => {
+                                              setOpenPostMenuId(null);
+                                              const nextPinned = !post.isPinned;
+                                              setPosts((prev) =>
+                                                prev.map((p) => (p.id === post.id ? { ...p, isPinned: nextPinned } : p))
+                                              );
+                                              await pinPost(post.id);
+                                            }}
+                                            className="w-full text-left px-3 py-2 rounded-xl text-xs font-bold text-white/85 hover:bg-white/10 transition-colors cursor-pointer flex items-center gap-2.5"
+                                          >
+                                            <PinIcon filled={Boolean(post.isPinned)} size={14} />
+                                            <span>{post.isPinned ? 'Desafixar' : 'Fixar'}</span>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setOpenPostMenuId(null);
+                                              setPendingDeletePostId(post.id);
+                                            }}
+                                            className="w-full text-left px-3 py-2 rounded-xl text-xs font-bold text-rose-400 hover:bg-rose-500/15 transition-colors cursor-pointer flex items-center gap-2.5"
+                                          >
+                                            <TrashIcon size={14} />
+                                            <span>Eliminar</span>
+                                          </button>
+                                        </div>
+                                      )}
+                                    </>
+                                  )}
+                                </div>
+                              </div>
 
-                                {/* Media Attachment */}
-                                {post.imageUrl && (
-                                  <div className="rounded-2xl overflow-hidden border border-white/15 max-h-80 w-full mb-3 bg-black/40">
-                                    {isVideoUrl(post.imageUrl) ? (
-                                      <video
-                                        src={resolveUrl(post.imageUrl)}
-                                        controls
-                                        onClick={(e) => e.stopPropagation()}
-                                        className="w-full h-full object-contain"
-                                      />
-                                    ) : (
-                                      <img
-                                        src={resolveUrl(post.imageUrl)}
-                                        alt=""
-                                        className="w-full h-full object-cover"
-                                      />
-                                    )}
+                              {/* Title & Body (Alpha Studio Frame vs Standard Reddit Card) */}
+                              {hasStyledFrame ? (
+                                <div className="w-full break-words [overflow-wrap:anywhere]">
+                                  <PostFrameRenderer
+                                    content={cleanContent}
+                                    frameStyle={parsedMeta.frameStyle}
+                                    watermark={parsedMeta.watermark}
+                                    watermarkAnim={parsedMeta.watermarkAnim}
+                                    postTitleFont={post.titleFont}
+                                    postTitleColor={post.titleColor}
+                                    isLight={themeMode === 'light'}
+                                    themeColor={post.titleColor || activeAccent}
+                                    fontsList={PREMIUM_FONTS}
+                                    collapsible={true}
+                                  />
+                                </div>
+                              ) : (
+                                <>
+                                  <div
+                                    className="text-base sm:text-xl font-black tracking-tight leading-snug break-words"
+                                    style={{
+                                      fontFamily: fontData.family,
+                                      color: post.titleColor || '#ffffff',
+                                    }}
+                                  >
+                                    <EmojiRenderer content={title} emojiSize={20} />
                                   </div>
-                                )}
+                                </>
+                              )}
 
-                                {/* Thread Footer Actions */}
-                                <div className="flex items-center gap-4 pt-2.5 border-t border-white/[0.06] text-xs font-bold text-white/60">
+                              {/* Tropes badges */}
+                              {post.tropes && post.tropes.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {post.tropes.map((t: any) => (
+                                    <button
+                                      key={t.id}
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setActiveTropeFilter(t.name);
+                                      }}
+                                      className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider text-white/90 border border-white/15 cursor-pointer hover:scale-105 transition-transform"
+                                      style={{ background: `${activeAccent}25` }}
+                                    >
+                                      {t.iconEmoji} #{t.name}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+
+                              {/* Body (when standard frame) */}
+                              {!hasStyledFrame && body && (
+                                <p className="text-xs sm:text-sm text-white/80 leading-relaxed whitespace-pre-wrap line-clamp-4 break-words">
+                                  <EmojiRenderer content={body} emojiSize={18} />
+                                </p>
+                              )}
+
+                              {/* Media Attachment */}
+                              {postMediaItems.length > 0 && (
+                                <div className={`grid gap-2 ${postMediaItems.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                                  {postMediaItems.map((mediaSrc, idx) => (
+                                    <div key={idx} className="rounded-2xl overflow-hidden border border-white/15 max-h-96 w-full bg-black/40">
+                                      {isVideoUrl(mediaSrc) ? (
+                                        <video
+                                          src={resolveUrl(mediaSrc)}
+                                          controls
+                                          onClick={(e) => e.stopPropagation()}
+                                          className="w-full max-h-96 object-contain"
+                                        />
+                                      ) : (
+                                        <img
+                                          src={resolveUrl(mediaSrc)}
+                                          alt=""
+                                          className="w-full max-h-96 object-cover"
+                                        />
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+
+                              {/* Modern Reddit Horizontal Pill Bar: [ ⇧ score ⇩ ] [ 💬 count ] [ ↗ Partilhar ] */}
+                              <div
+                                onClick={(e) => e.stopPropagation()}
+                                className="flex items-center flex-wrap gap-2 pt-1 text-xs font-bold"
+                              >
+                                <div
+                                  className={`inline-flex items-center rounded-full border ${
+                                    myVote === 'upvote'
+                                      ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                                      : myVote === 'downvote'
+                                      ? 'bg-rose-500/20 border-rose-500/40 text-rose-300'
+                                      : 'bg-white/[0.06] border-white/10 text-white/85'
+                                  }`}
+                                >
                                   <button
                                     type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setOpenThreadPostId(post.id);
-                                    }}
-                                    className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/5 hover:bg-white/15 text-white/80 hover:text-white transition-all cursor-pointer"
+                                    onClick={() => handleVote(post.id, 'upvote')}
+                                    className={`p-1.5 sm:p-2 rounded-l-full hover:bg-white/10 transition-colors cursor-pointer bg-transparent border-none ${
+                                      myVote === 'upvote' ? 'text-emerald-400' : 'hover:text-emerald-400'
+                                    }`}
+                                    title="Upvote"
                                   >
-                                    <span>💬</span>
-                                    <span>
-                                      {liveCommentsCount}{' '}
-                                      {liveCommentsCount === 1 ? 'comentário' : 'comentários'} · Debater
-                                    </span>
+                                    <ArrowUpIcon filled={myVote === 'upvote'} size={15} />
+                                  </button>
+                                  <span className="px-1.5 text-xs font-black tabular-nums">{score}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleVote(post.id, 'downvote')}
+                                    className={`p-1.5 sm:p-2 rounded-r-full hover:bg-white/10 transition-colors cursor-pointer bg-transparent border-none ${
+                                      myVote === 'downvote' ? 'text-rose-400' : 'hover:text-rose-400'
+                                    }`}
+                                    title="Downvote"
+                                  >
+                                    <ArrowDownIcon filled={myVote === 'downvote'} size={15} />
                                   </button>
                                 </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() => setOpenThreadPostId(post.id)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:py-2 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-white/85 transition-colors cursor-pointer"
+                                >
+                                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                                  </svg>
+                                  <span className="tabular-nums">{liveCommentsCount}</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    try {
+                                      navigator.clipboard?.writeText(`${window.location.origin}/main/lazer?post=${post.id}`);
+                                    } catch {}
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:py-2 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-white/75 hover:text-white transition-colors cursor-pointer"
+                                >
+                                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                    <circle cx="18" cy="5" r="3" />
+                                    <circle cx="6" cy="12" r="3" />
+                                    <circle cx="18" cy="19" r="3" />
+                                    <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+                                    <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+                                  </svg>
+                                  <span>Partilhar</span>
+                                </button>
                               </div>
                             </div>
                           );
@@ -1501,20 +1678,33 @@ export function LazerCommunityView({
                       className="rounded-[2.2rem] overflow-hidden bg-white/[0.03] hover:bg-white/[0.06] border border-white/10 hover:border-white/25 backdrop-blur-xl shadow-xl transition-all duration-300 hover:scale-[1.02] cursor-pointer flex flex-col group"
                     >
                       {/* Cover Header */}
-                      <div
-                        className="h-28 relative overflow-hidden shrink-0"
-                        style={{
-                          background: `linear-gradient(135deg, ${com.accentColor}70, rgba(0,0,0,0.5))`,
-                        }}
-                      >
-                        {com.bannerUrl && (
-                          <img
-                            src={resolveUrl(com.bannerUrl)}
-                            alt=""
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                          />
-                        )}
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
+                      <div className="h-28 relative shrink-0">
+                        <div
+                          className="absolute inset-0 overflow-hidden"
+                          style={{
+                            background: `linear-gradient(135deg, ${com.accentColor}70, rgba(0,0,0,0.5))`,
+                          }}
+                        >
+                          {com.bannerUrl && (
+                            isVideoUrl(com.bannerUrl) ? (
+                              <video
+                                src={resolveUrl(com.bannerUrl)}
+                                autoPlay
+                                loop
+                                muted
+                                playsInline
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                              />
+                            ) : (
+                              <img
+                                src={resolveUrl(com.bannerUrl)}
+                                alt=""
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                              />
+                            )
+                          )}
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
+                        </div>
 
                         {/* Avatar */}
                         <div
@@ -1532,7 +1722,7 @@ export function LazerCommunityView({
 
                         {/* Membership Badge */}
                         {isMember && (
-                          <span className="absolute top-3 right-3 px-2.5 py-0.5 rounded-full bg-white/20 backdrop-blur-md text-white text-[9px] font-black uppercase tracking-wider border border-white/25">
+                          <span className="absolute top-3 right-3 px-2.5 py-0.5 rounded-full bg-white/20 backdrop-blur-md text-white text-[9px] font-black uppercase tracking-wider border border-white/25 z-10">
                             {com.role === 'admin' ? '👑 Admin' : '✓ Membro'}
                           </span>
                         )}
@@ -1709,12 +1899,118 @@ export function LazerCommunityView({
               })()
             : null
         }
-        onClose={() => setOpenThreadPostId(null)}
+        onClose={() => {
+          setOpenThreadPostId(null);
+          setOpenThreadEditing(false);
+        }}
+        initialEditing={openThreadEditing}
         onVote={handleVote}
         onProfileClick={onProfileClick}
         onTropeClick={(trope) => setActiveTropeFilter(trope)}
+        onPostUpdated={(id, updated) => {
+          setPosts((prev) =>
+            prev.map((p) => (p.id === id ? { ...p, ...updated } : p))
+          );
+        }}
+        onPostDeleted={(id) => {
+          setPosts((prev) => prev.filter((p) => p.id !== id));
+          setOpenThreadPostId(null);
+          setOpenThreadEditing(false);
+        }}
+        relatedPosts={posts.map((p) => ({
+          ...p,
+          community: selectedCommunity
+            ? {
+                id: selectedCommunity.id,
+                name: selectedCommunity.name,
+                iconEmoji: selectedCommunity.iconEmoji,
+                iconUrl: selectedCommunity.iconUrl,
+                accentColor: selectedCommunity.accentColor,
+                isPublic: selectedCommunity.isPublic,
+              }
+            : null,
+        }))}
+        onSelectPost={(p) => setOpenThreadPostId(p.id)}
         accentColor={activeAccent}
         isLight={themeMode === 'light'}
+      />
+
+      {/* Alpha Studio Advanced Post Modal for Guildas */}
+      {showStudioModal && (
+        <AdvancedPostModal
+          isOpen={showStudioModal}
+          initialPost={editingStudioPost}
+          onClose={() => {
+            setShowStudioModal(false);
+            setEditingStudioPost(null);
+          }}
+          onSubmit={async (data) => {
+            if (!selectedCommunity) return false;
+            if (editingStudioPost) {
+              const ok = await editPost(
+                editingStudioPost.id,
+                data.content,
+                data.mediaFiles,
+                data.tropeNames,
+                data.titleFont,
+                data.titleColor
+              );
+              if (ok) {
+                setShowStudioModal(false);
+                setEditingStudioPost(null);
+                fetchPosts(selectedCommunity.id);
+              }
+              return ok;
+            } else {
+              const ok = await createPost(
+                data.content,
+                data.mediaFiles,
+                data.tropeNames,
+                data.isSparkle,
+                data.titleFont,
+                data.titleColor,
+                selectedCommunity.id,
+                data.forkedFromId
+              );
+              if (ok) {
+                setShowStudioModal(false);
+                fetchPosts(selectedCommunity.id);
+              }
+              return ok;
+            }
+          }}
+          c={activeAccent}
+          isLight={themeMode === 'light'}
+          textPrimary={themeMode === 'light' ? 'text-slate-900' : 'text-white'}
+          textSecondary={themeMode === 'light' ? 'text-slate-600' : 'text-white/60'}
+          borderCol={themeMode === 'light' ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.12)'}
+          cardBg={themeMode === 'light' ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.04)'}
+        />
+      )}
+
+      <GlassConfirmModal
+        open={Boolean(pendingDeletePostId)}
+        title="Eliminar discussão?"
+        description="Esta ação é permanente e removerá a discussão e todos os seus comentários."
+        loading={deletingPost}
+        isLight={themeMode === 'light'}
+        onCancel={() => {
+          if (!deletingPost) setPendingDeletePostId(null);
+        }}
+        onConfirm={async () => {
+          if (!pendingDeletePostId) return;
+          setDeletingPost(true);
+          try {
+            const targetId = pendingDeletePostId;
+            const ok = await deletePost(targetId);
+            if (ok) {
+              setPosts((prev) => prev.filter((p) => p.id !== targetId));
+              setPendingDeletePostId(null);
+            }
+          } finally {
+            setDeletingPost(false);
+          }
+        }}
       />
     </div>
   );

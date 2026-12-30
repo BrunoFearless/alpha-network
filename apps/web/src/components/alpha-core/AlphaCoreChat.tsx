@@ -8,6 +8,7 @@ import { AlphaCoreAvatar } from './AlphaCoreAvatar';
 import { useAuthStore } from '@/store/auth.store';
 import { Avatar } from '@/components/ui';
 import { AlphaAIProfileModal } from './AlphaAIProfileModal';
+import { GroqModelSelector } from './GroqModelSelector';
 
 // ── Icons ──────────────────────────────────────────────────────────────────
 const IconSend = () => (
@@ -116,8 +117,14 @@ export function MessageContent({ content, isStreaming }: { content: string; isSt
         if (codeMatch) {
           return <CodeBlock key={i} language={codeMatch[1] || 'text'} code={codeMatch[2].trim()}/>;
         }
-        // Render inline markdown
-        const html = part
+        // Escape raw HTML first to prevent XSS, then render safe inline markdown
+        const escaped = part
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+        const html = escaped
           .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
           .replace(/\*(.+?)\*/g, '<em>$1</em>')
           .replace(/`([^`]+)`/g, '<code style="background:rgba(255,255,255,0.08);padding:1px 5px;border-radius:4px;font-size:12.5px;font-family:monospace">$1</code>')
@@ -247,18 +254,20 @@ function PermissionsPanel({ themeColor, token, onClose }: { themeColor: string; 
 
 // ── Action Card Component ─────────────────────────────────────────────────
 
-function ActionCard({
+export function ActionCard({
   msgId,
   action,
   themeColor,
   onConfirm,
   onReject,
+  onRevert,
 }: {
   msgId: string;
   action: PendingAction;
   themeColor: string;
   onConfirm: (msgId: string, actionId: string) => void;
   onReject: (msgId: string, actionId: string) => void;
+  onRevert?: (msgId: string, actionId: string) => void;
 }) {
   const c = themeColor;
   const riskColors: Record<string, string> = {
@@ -268,16 +277,22 @@ function ActionCard({
   };
   const riskColor = riskColors[action.definition?.riskLevel ?? 'low'] ?? '#22c55e';
 
-  const isDone = action.status === 'executed' || action.status === 'rejected' || action.status === 'failed';
+  const isDone =
+    action.status === 'executed' ||
+    action.status === 'rejected' ||
+    action.status === 'reverted' ||
+    action.status === 'failed';
 
   const payloadStr = Object.entries(action.payload || {})
+    .filter(([k]) => !k.startsWith('_'))
     .map(([k, v]) => `${k}: ${v}`)
     .join(' · ');
 
   const statusLabels: Record<string, string> = {
-    executed: '✓ Executado',
-    rejected: '✗ Recusado',
-    failed: '⚠ Falhou',
+    executed: action.autonomous ? 'Automático' : 'Executado',
+    rejected: 'Recusado',
+    reverted: 'Revertido',
+    failed: 'Falhou',
     pending: 'Aguarda confirmação',
   };
 
@@ -300,8 +315,9 @@ function ActionCard({
         {isDone && (
           <span style={{
             marginLeft: 'auto',
-            fontSize: 10, fontWeight: 600,
+            fontSize: 10, fontWeight: 700,
             color: action.status === 'executed' ? '#22c55e'
+              : action.status === 'reverted' ? '#fbbf24'
               : action.status === 'rejected' ? 'rgba(255,255,255,0.4)'
               : '#ef4444',
           }}>
@@ -312,6 +328,26 @@ function ActionCard({
       {payloadStr && (
         <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.5)', marginBottom: isDone ? 0 : 8 }}>
           {payloadStr}
+        </div>
+      )}
+      {action.status === 'executed' && action.definition?.reversible && onRevert && (
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6 }}>
+          <button
+            type="button"
+            onClick={() => onRevert(msgId, action.actionId)}
+            style={{
+              padding: '3px 10px',
+              borderRadius: 8,
+              border: '1px solid rgba(251,191,36,0.35)',
+              background: 'rgba(251,191,36,0.1)',
+              color: '#fbbf24',
+              fontSize: 10,
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            Reverter
+          </button>
         </div>
       )}
       {!isDone && (
@@ -326,7 +362,7 @@ function ActionCard({
               cursor: 'pointer', transition: 'all 0.15s',
             }}
           >
-            ✓ Aprovar
+            Aprovar
           </button>
           <button
             onClick={() => onReject(msgId, action.actionId)}
@@ -338,7 +374,7 @@ function ActionCard({
               cursor: 'pointer', transition: 'all 0.15s',
             }}
           >
-            ✗ Recusar
+            Recusar
           </button>
         </div>
       )}
@@ -385,6 +421,10 @@ export function AlphaCoreChat({
     sendQuickPrompt,
     confirmAction,
     rejectAction,
+    revertAction,
+    selectedModel,
+    setSelectedModel,
+    availableModels,
   } = useAlphaCore({
     themeColor,
     currentMode,
@@ -730,6 +770,7 @@ export function AlphaCoreChat({
                           themeColor={c}
                           onConfirm={confirmAction}
                           onReject={rejectAction}
+                          onRevert={revertAction}
                         />
                       ))}
                       <div style={{
@@ -806,8 +847,8 @@ export function AlphaCoreChat({
               background: isLight ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.02)',
               flexShrink: 0,
             }}>
-              {/* Phase 2 capability badges */}
-              <div style={{ display: 'flex', gap: 5, marginBottom: 8 }}>
+              {/* Phase 2 capability badges + Groq model selector */}
+              <div style={{ display: 'flex', gap: 5, marginBottom: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                 {[
                   { label: 'Código', icon: '⟨/⟩', action: () => { setInput('Escreve um código para '); inputRef.current?.focus(); } },
                   { label: 'Relatórios', icon: '⊞', action: () => { setInput('Gera um relatório sobre '); inputRef.current?.focus(); } },
@@ -828,6 +869,19 @@ export function AlphaCoreChat({
                     {cap.label}
                   </button>
                 ))}
+
+                <div style={{ marginLeft: 'auto' }}>
+                  <GroqModelSelector
+                    value={selectedModel}
+                    options={availableModels}
+                    onChange={setSelectedModel}
+                    disabled={isStreaming}
+                    accentColor={c}
+                    isLight={isLight}
+                    direction="up"
+                    align="right"
+                  />
+                </div>
               </div>
 
               <div style={{

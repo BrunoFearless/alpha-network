@@ -11,6 +11,11 @@ import { api, resolveUrl } from '@/lib/api';
 import AmbientCustomizer, { AmbientSettings, CustomText, DEFAULT_SETTINGS } from './AmbientCustomizer';
 import { WidgetHub } from './WidgetHub';
 import { AlphaOnboardingWizard } from '@/components/features/onboarding/AlphaOnboardingWizard';
+import {
+  getAmbientStorageKey,
+  loadAmbientMedia,
+  serializeAmbientSettings,
+} from '@/lib/ambientStorage';
 
 const ALPHA_MODULES = [
   { id: 'lazer',     label: 'Lazer',     emoji: '🎮', color: '#22c55e', path: '/main/lazer',     desc: 'Feed social · Reações · Comunidades' },
@@ -45,6 +50,18 @@ function DraggableWidget({ defaultPos, onPosChange, children, style, className, 
   const [hov, setHov] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const dragState = useRef({ active: false, sx: 0, sy: 0, px: 0, py: 0 });
+
+  // Sincroniza posição quando as definições guardadas são carregadas após o mount
+  useEffect(() => {
+    if (dragState.current.active) return;
+    if (
+      defaultPos &&
+      (livePos.current.x !== defaultPos.x || livePos.current.y !== defaultPos.y)
+    ) {
+      livePos.current = defaultPos;
+      setRenderPos(defaultPos);
+    }
+  }, [defaultPos.x, defaultPos.y]);
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (!isEditable) return;
@@ -557,7 +574,7 @@ function buildGlass(settings: AmbientSettings): React.CSSProperties {
 // ─── Main ─────────────────────────────────────────────────────────────────────
 export default function AmbientePage() {
   const router = useRouter();
-  const { user, setUser, accessToken, logout } = useAuthStore();
+  const { user, setUser, accessToken, logout, updateUserProfile } = useAuthStore();
   const { feedPosts, friends, myCommunities, friendRequests, fetchFeed, fetchFriends, fetchMyCommunities } = useLazerStore();
   const { conversations, fetchConversations } = useChatStore();
   const { notifications, fetchNotifications } = useNotificationStore();
@@ -599,24 +616,114 @@ export default function AmbientePage() {
     }
   }, [user?.id, profile]);
 
-  // Load settings: localStorage > profile accent
+  // Load settings scoped per userId: DB (profile.ambientSettings) > localStorage > profile accent
+  const loadedForUserRef = useRef<string | null | undefined>(undefined);
+  const lastSavedJsonRef = useRef<string>('');
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const normalizeAmbient = (raw: Partial<AmbientSettings> | null | undefined): AmbientSettings => {
+    const base: AmbientSettings = {
+      ...DEFAULT_SETTINGS,
+      accent: profile?.nameColor || profile?.auroraTheme || '#6366f1',
+      font: profile?.nameFont || 'Outfit',
+    };
+    if (!raw || typeof raw !== 'object') return base;
+    return {
+      ...base,
+      ...raw,
+      wallpaperUrl:
+        typeof raw.wallpaperUrl === 'string' && !raw.wallpaperUrl.startsWith('blob:')
+          ? raw.wallpaperUrl
+          : undefined,
+      foregroundUrl:
+        typeof raw.foregroundUrl === 'string' && !raw.foregroundUrl.startsWith('blob:')
+          ? raw.foregroundUrl
+          : undefined,
+      widgetPositions: {
+        ...DEFAULT_SETTINGS.widgetPositions,
+        ...(raw.widgetPositions || {}),
+      },
+    };
+  };
+
   useEffect(() => {
     setMounted(true);
-    try {
-      const saved = localStorage.getItem('alpha_ambient');
-      if (saved) {
-        const parsed = JSON.parse(saved) as AmbientSettings;
-        // Migração: garante que widgetPositions tem todos os campos novos (greeting, dock)
-        setSettings({
-          ...DEFAULT_SETTINGS,
-          ...parsed,
-          widgetPositions: { ...DEFAULT_SETTINGS.widgetPositions, ...(parsed.widgetPositions || {}) },
-        });
+    const currentUserId = user?.id ?? null;
+    loadedForUserRef.current = undefined;
+
+    const dbAmbient = (profile as any)?.ambientSettings as Partial<AmbientSettings> | undefined;
+    let initial = normalizeAmbient(null);
+    if (dbAmbient && Object.keys(dbAmbient).length > 0) {
+      initial = normalizeAmbient(dbAmbient);
+    } else {
+      try {
+        const saved = localStorage.getItem(getAmbientStorageKey(currentUserId));
+        if (saved) {
+          initial = normalizeAmbient(JSON.parse(saved));
+        }
+      } catch {}
+    }
+
+    lastSavedJsonRef.current = JSON.stringify(serializeAmbientSettings(initial));
+    setSettings(initial);
+    loadedForUserRef.current = currentUserId;
+
+    let cancelled = false;
+    const createdUrls: string[] = [];
+
+    (async () => {
+      // 1) Fetch authoritative ambientSettings directly from the database
+      const token = useAuthStore.getState().accessToken;
+      if (currentUserId && token) {
+        try {
+          const res: any = await api.get(`/users/id/${currentUserId}`);
+          const freshAmbient = res?.data?.data?.ambientSettings ?? res?.data?.ambientSettings;
+          if (!cancelled && freshAmbient && Object.keys(freshAmbient).length > 0) {
+            const hydrated = normalizeAmbient(freshAmbient);
+            lastSavedJsonRef.current = JSON.stringify(serializeAmbientSettings(hydrated));
+            setSettings(hydrated);
+            try {
+              localStorage.setItem(
+                getAmbientStorageKey(currentUserId),
+                JSON.stringify(serializeAmbientSettings(hydrated))
+              );
+            } catch {}
+            return;
+          }
+        } catch {}
+      }
+
+      // 2) Fallback: hydrate offline blobs from IndexedDB only if server had no URL
+      const [wp, fg] = await Promise.all([
+        loadAmbientMedia('wallpaper', currentUserId),
+        loadAmbientMedia('foreground', currentUserId),
+      ]);
+      if (cancelled) {
+        if (wp?.url) URL.revokeObjectURL(wp.url);
+        if (fg?.url) URL.revokeObjectURL(fg.url);
         return;
       }
-    } catch {}
-    setSettings({ ...DEFAULT_SETTINGS, accent: profile?.nameColor||profile?.auroraTheme||'#6366f1', font: profile?.nameFont||'Outfit' });
-  }, []);
+      if (wp?.url) createdUrls.push(wp.url);
+      if (fg?.url) createdUrls.push(fg.url);
+      if (wp || fg) {
+        setSettings((prev) => ({
+          ...prev,
+          ...(wp && !prev.wallpaperUrl
+            ? {
+                wallpaperUrl: wp.url,
+                wallpaperType: wp.type.startsWith('video/') ? 'video' : prev.wallpaperType === 'video' ? 'video' : 'image',
+              }
+            : {}),
+          ...(fg && !prev.foregroundUrl ? { foregroundUrl: fg.url } : {}),
+        }));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      createdUrls.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [user?.id]);
 
   // Só fazer fetch quando o token estiver disponível
   useEffect(() => {
@@ -629,11 +736,36 @@ export default function AmbientePage() {
     fetchNotifications();
   }, [user?.id]);
 
-  // Auto-save de settings (incluindo posições) no localStorage
+  // Auto-save de settings (incluindo posições) no localStorage + persistência na BD (debounced)
   useEffect(() => {
-    if (!mounted) return; // não guardar antes de carregar
-    try { localStorage.setItem('alpha_ambient', JSON.stringify(settings)); } catch {}
-  }, [settings, mounted]);
+    const currentUserId = user?.id ?? null;
+    if (!mounted || loadedForUserRef.current !== currentUserId) return;
+    const clean = serializeAmbientSettings(settings);
+    const json = JSON.stringify(clean);
+    try {
+      localStorage.setItem(getAmbientStorageKey(currentUserId), json);
+    } catch {}
+
+    if (!currentUserId || json === lastSavedJsonRef.current) return;
+    const token = useAuthStore.getState().accessToken;
+    if (!token) return;
+
+    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = setTimeout(() => {
+      lastSavedJsonRef.current = json;
+      api.patch('/users/me', { ambientSettings: clean })
+        .then(() => {
+          updateUserProfile({ ambientSettings: clean } as any);
+        })
+        .catch((err) => {
+          console.error('Erro ao sincronizar ambientSettings na base de dados:', err);
+        });
+    }, 600);
+
+    return () => {
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    };
+  }, [settings, mounted, user?.id]);
 
   const glass = useMemo(() => buildGlass(settings), [settings.material, settings.panelBorders, settings.accent]);
   const widgetGlass = useMemo(() => {
@@ -651,11 +783,20 @@ export default function AmbientePage() {
 
   async function toggleMode(modeId: string) {
     setToggling(modeId);
-    const newModes=[...activeModes,modeId];
+    const mod = ALPHA_MODULES.find(m => m.id === modeId);
+    const targetPath = mod?.path || `/main/${modeId}`;
+    const newModes = Array.from(new Set([...activeModes, modeId]));
     try {
-      await api.patch('/users/me/modes',{modes:newModes});
-      if(user){ setUser({...user,profile:user.profile?{...user.profile,activeModes:newModes}:user.profile},accessToken!); router.push(`/main/${modeId}`); }
-    } catch {} finally { setToggling(null); }
+      await api.patch('/users/me/modes', { modes: newModes });
+      if (user) {
+        setUser({ ...user, profile: user.profile ? { ...user.profile, activeModes: newModes } : user.profile }, accessToken!);
+      }
+      router.push(targetPath);
+    } catch {
+      router.push(targetPath);
+    } finally {
+      setToggling(null);
+    }
   }
 
   const lastModule = activeModes.length>0?ALPHA_MODULES.find(m=>m.id===activeModes[0]):null;

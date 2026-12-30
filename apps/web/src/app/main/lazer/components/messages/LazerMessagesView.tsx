@@ -6,7 +6,10 @@ import { useAuthStore } from '@/store/auth.store';
 import { useLazerStore } from '@/store/lazer.store';
 import { useAlphaCoreStore } from '@/store/useAlphaCoreStore';
 import { useAlphaCore } from '@/components/alpha-core/useAlphaCore';
-import { MessageContent } from '@/components/alpha-core/AlphaCoreChat';
+import { MessageContent, ActionCard } from '@/components/alpha-core/AlphaCoreChat';
+import { GroqModelSelector } from '@/components/alpha-core/GroqModelSelector';
+import { AlphaAIProfileModal } from '@/components/alpha-core/AlphaAIProfileModal';
+import { AIPermissionsPanel } from '@/components/alpha-core/AIPermissionsPanel';
 import { resolveUrl } from '@/lib/api';
 import { ALL_ANIMATED_EMOJIS, getAnimatedUrl } from '@/components/ui/EmojiRenderer';
 
@@ -14,6 +17,7 @@ import { ALL_ANIMATED_EMOJIS, getAnimatedUrl } from '@/components/ui/EmojiRender
 export interface LazerMessagesViewProps {
   onClose?: () => void;
   onSelectView?: (view: any) => void;
+  onProfileClick?: (userId: string) => void;
   themeColor?: string;
   themeMode?: 'light' | 'dark';
   userAvatar?: string;
@@ -68,6 +72,7 @@ function formatDateSeparator(dateString: string): string {
 export function LazerMessagesView({
   onClose,
   onSelectView,
+  onProfileClick,
   themeColor = '#3b82f6',
   themeMode = 'dark',
   userAvatar,
@@ -91,12 +96,28 @@ export function LazerMessagesView({
   } = useChatStore();
 
   const { messages: aiMessages, personalAI } = useAlphaCoreStore();
-  const { sendMessage: sendAIMessage, isStreaming: isAIStreaming, streamingContent: aiStreamingContent } = useAlphaCore();
+  const {
+    sendMessage: sendAIMessage,
+    isStreaming: isAIStreaming,
+    streamingContent: aiStreamingContent,
+    confirmAction: confirmAIAction,
+    rejectAction: rejectAIAction,
+    revertAction: revertAIAction,
+    selectedModel: aiSelectedModel,
+    setSelectedModel: setAISelectedModel,
+    availableModels: aiAvailableModels,
+  } = useAlphaCore({
+    capabilities: ['chat', 'platform_actions'],
+  });
+  const aiAvatarUrl = personalAI?.avatarUrl ? resolveUrl(personalAI.avatarUrl) : '';
 
   // Navigation & View Mode
   const [activeTab, setActiveTab] = useState<'primary' | 'general' | 'ai'>('primary');
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileView, setMobileView] = useState<'list' | 'chat'>('list');
+  const [showAiProfileModal, setShowAiProfileModal] = useState(false);
+  const [showAiPermissions, setShowAiPermissions] = useState(false);
+  const [aiThinkingNow, setAiThinkingNow] = useState(false);
 
   // Input & Sending
   const [inputText, setInputText] = useState('');
@@ -440,16 +461,22 @@ export function LazerMessagesView({
               setActiveConversation('alpha-assistant');
               setMobileView('chat');
             }}
-            className={`w-10 h-10 rounded-full flex items-center justify-center transition-all cursor-pointer group relative ${
+            className={`w-10 h-10 rounded-full flex items-center justify-center transition-all cursor-pointer group relative overflow-hidden ${
               activeConversationId === 'alpha-assistant'
-                ? 'text-amber-400 bg-white/15 shadow-[0_0_14px_rgba(251,191,36,0.4)] scale-110 border border-amber-400/50'
+                ? 'text-amber-400 bg-white/15 shadow-[0_0_14px_rgba(251,191,36,0.4)] scale-110 border-2 border-amber-400/70'
+                : aiAvatarUrl
+                ? 'border border-white/20 hover:border-amber-400/60 hover:scale-105'
                 : 'text-white/50 hover:text-amber-400 hover:bg-white/5'
             }`}
-            title="Conversar com Alpha AI Core"
+            title={`Conversar com ${personalAI?.name || 'Alpha AI Core'}`}
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-              <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z" />
-            </svg>
+            {aiAvatarUrl ? (
+              <img src={aiAvatarUrl} alt={personalAI?.name || 'IA'} className="w-full h-full object-cover" />
+            ) : (
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z" />
+              </svg>
+            )}
           </button>
 
           {/* Atalho Alpha Music */}
@@ -541,9 +568,19 @@ export function LazerMessagesView({
             </button>
 
             {activeContact ? (
-              <div className="flex items-center gap-3">
+              <div
+                onClick={() => {
+                  if ((activeContact as any).isAI && personalAI?.botname) {
+                    setShowAiProfileModal(true);
+                  }
+                }}
+                className={`flex items-center gap-3 ${
+                  (activeContact as any).isAI && personalAI?.botname ? 'cursor-pointer group' : ''
+                }`}
+                title={(activeContact as any).isAI && personalAI?.botname ? `Ver perfil de ${activeContact.name}` : undefined}
+              >
                 <div className="relative">
-                  <div className="w-10 h-10 rounded-full overflow-hidden bg-white/10 border border-white/20">
+                  <div className="w-10 h-10 rounded-full overflow-hidden bg-white/10 border border-white/20 transition-transform group-hover:scale-105">
                     {activeContact.avatar ? (
                       <img src={resolveUrl(activeContact.avatar)} alt="" className="w-full h-full object-cover" />
                     ) : (
@@ -567,8 +604,18 @@ export function LazerMessagesView({
                       </span>
                     )}
                   </h2>
-                  <p className="text-[11px] font-medium text-white/40 leading-none">
-                    {activeContact.username ? `@${activeContact.username}` : activeContact.status}
+                  <p
+                    className={`text-[11px] font-medium leading-none ${
+                      (activeContact as any).isAI && isAIStreaming
+                        ? 'text-amber-300 animate-pulse font-bold'
+                        : 'text-white/40'
+                    }`}
+                  >
+                    {(activeContact as any).isAI && isAIStreaming
+                      ? 'escrevendo...'
+                      : activeContact.username
+                      ? `@${activeContact.username}`
+                      : activeContact.status}
                   </p>
                 </div>
               </div>
@@ -576,6 +623,128 @@ export function LazerMessagesView({
               <div className="text-sm font-bold text-white/40">Selecione uma conversa</div>
             )}
           </div>
+
+          {/* Right Model Selector, Autonomy & Permissions for Alpha AI */}
+          {activeContact && (activeContact as any).isAI && (
+            <div className="flex items-center gap-2 shrink-0 relative">
+              <button
+                type="button"
+                disabled={aiThinkingNow || !accessToken}
+                onClick={async () => {
+                  if (!accessToken || aiThinkingNow) return;
+                  setAiThinkingNow(true);
+                  try {
+                    const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+                    const res = await fetch(`${apiBase}/api/v1/alpha/autonomy/think`, {
+                      method: 'POST',
+                      headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${accessToken}`,
+                      },
+                      body: JSON.stringify({ model: aiSelectedModel }),
+                    });
+                    const json = await res.json();
+                    const d = json?.data;
+                    if (d) {
+                      useAlphaCoreStore.getState().addMessage({
+                        id: `auto-${Date.now()}`,
+                        role: 'assistant',
+                        content: d.executed
+                          ? `Decidi **${d.label}**: ${d.reason}`
+                          : `${d.reason || 'Decidi apenas observar por agora.'}`,
+                        timestamp: new Date(),
+                        pendingActions: d.executed
+                          ? [
+                              {
+                                actionId: d.id,
+                                definition: {
+                                  id: d.action,
+                                  label: d.label,
+                                  description: d.reason || '',
+                                  riskLevel: d.riskLevel || 'low',
+                                  reversible: Boolean(d.reversible),
+                                },
+                                payload: d.payload || {},
+                                status: 'executed',
+                                autonomous: true,
+                                reason: d.reason,
+                              },
+                            ]
+                          : undefined,
+                      });
+                    }
+                  } finally {
+                    setAiThinkingNow(false);
+                  }
+                }}
+                title="Pensar e Agir agora (iniciativa própria)"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-[11px] font-bold transition-all cursor-pointer bg-white/[0.06] hover:bg-amber-500/20 border-white/15 hover:border-amber-400/50 text-white/85 hover:text-amber-200 disabled:opacity-50"
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                </svg>
+                <span className="hidden md:inline">{aiThinkingNow ? 'A pensar...' : 'Agir'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowAiPermissions((prev) => !prev)}
+                title="Gerir permissões da IA"
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-[11px] font-bold transition-all cursor-pointer ${
+                  showAiPermissions
+                    ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                    : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/15 text-white/80 hover:text-white'
+                }`}
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                </svg>
+                <span className="hidden sm:inline">Permissões</span>
+              </button>
+
+              {showAiPermissions && (
+                <div
+                  className="absolute right-0 top-[calc(100%+10px)] z-[1200] w-72 sm:w-80 rounded-3xl border border-white/15 bg-[#10131d]/92 shadow-[0_24px_70px_rgba(0,0,0,0.65)] p-4 animate-in fade-in zoom-in-95 duration-150"
+                  style={{
+                    backdropFilter: 'blur(30px) saturate(160%)',
+                    WebkitBackdropFilter: 'blur(30px) saturate(160%)',
+                  }}
+                >
+                  <div className="flex items-center justify-between mb-3">
+                    <span className="text-xs font-black text-white uppercase tracking-wider">
+                      Permissões da IA
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowAiPermissions(false)}
+                      className="w-6 h-6 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/70 hover:text-white cursor-pointer"
+                    >
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6">
+                        <line x1="18" y1="6" x2="6" y2="18" />
+                        <line x1="6" y1="6" x2="18" y2="18" />
+                      </svg>
+                    </button>
+                  </div>
+                  <AIPermissionsPanel
+                    accentColor="#fbbf24"
+                    isLight={themeMode === 'light'}
+                    compact={true}
+                  />
+                </div>
+              )}
+
+              <GroqModelSelector
+                value={aiSelectedModel}
+                options={aiAvailableModels}
+                onChange={setAISelectedModel}
+                disabled={isAIStreaming}
+                accentColor="#fbbf24"
+                isLight={themeMode === 'light'}
+                direction="down"
+                align="right"
+              />
+            </div>
+          )}
 
           {/* Right Call & Actions */}
           {activeContact && !(activeContact as any).isAI && (
@@ -641,33 +810,77 @@ export function LazerMessagesView({
                     msg.role === 'user' ? 'self-end flex-row-reverse' : 'self-start flex-row'
                   }`}
                 >
-                  <div className="w-7 h-7 rounded-full overflow-hidden bg-white/10 shrink-0 border border-white/20 mb-1">
+                  <div
+                    onClick={() => {
+                      if (msg.role !== 'user' && personalAI?.botname) setShowAiProfileModal(true);
+                    }}
+                    title={msg.role !== 'user' && personalAI?.botname ? `Ver perfil de ${personalAI.name}` : undefined}
+                    className={`w-7 h-7 rounded-full overflow-hidden bg-white/10 shrink-0 border border-white/20 mb-1 ${
+                      msg.role !== 'user' && personalAI?.botname ? 'cursor-pointer hover:scale-110 transition-transform' : ''
+                    }`}
+                  >
                     {msg.role === 'user' ? (
                       userAvatar ? <img src={userAvatar} alt="" className="w-full h-full object-cover" /> : null
+                    ) : aiAvatarUrl ? (
+                      <img src={aiAvatarUrl} alt={personalAI?.name || 'IA'} className="w-full h-full object-cover" />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center bg-amber-500/20 text-amber-300 text-xs">
                         ✦
                       </div>
                     )}
                   </div>
-                  <div
-                    className={`px-4 py-3 rounded-2xl text-sm ${
-                      msg.role === 'user'
-                        ? 'bg-gradient-to-r from-[#2563eb] to-[#3b82f6] text-white rounded-tr-sm shadow-[0_4px_20px_rgba(37,99,235,0.35)]'
-                        : 'bg-white/[0.08] backdrop-blur-xl border border-white/10 text-white rounded-tl-sm shadow-md'
-                    }`}
-                  >
-                    <MessageContent content={msg.content} />
+                  <div className="flex flex-col gap-2 min-w-0">
+                    {msg.content && (
+                      <div
+                        className={`px-4 py-3 rounded-2xl text-sm ${
+                          msg.role === 'user'
+                            ? 'bg-gradient-to-r from-[#2563eb] to-[#3b82f6] text-white rounded-tr-sm shadow-[0_4px_20px_rgba(37,99,235,0.35)]'
+                            : 'bg-white/[0.08] backdrop-blur-xl border border-white/10 text-white rounded-tl-sm shadow-md'
+                        }`}
+                      >
+                        <MessageContent content={msg.content} />
+                      </div>
+                    )}
+                    {msg.pendingActions && msg.pendingActions.length > 0 && (
+                      <div className="flex flex-col gap-2">
+                        {msg.pendingActions.map((act) => (
+                          <ActionCard
+                            key={act.actionId}
+                            msgId={msg.id}
+                            action={act}
+                            themeColor={personalAI?.bannerColor || '#fbbf24'}
+                            onConfirm={confirmAIAction}
+                            onReject={rejectAIAction}
+                            onRevert={revertAIAction}
+                          />
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}
               {isAIStreaming && (
                 <div className="self-start flex items-end gap-2.5 max-w-[85%]">
-                  <div className="w-7 h-7 rounded-full bg-amber-500/20 text-amber-300 flex items-center justify-center text-xs shrink-0">
-                    ✦
+                  <div className="w-7 h-7 rounded-full overflow-hidden bg-amber-500/20 text-amber-300 border border-amber-400/30 flex items-center justify-center text-xs shrink-0 mb-1">
+                    {aiAvatarUrl ? (
+                      <img src={aiAvatarUrl} alt={personalAI?.name || 'IA'} className="w-full h-full object-cover" />
+                    ) : (
+                      '✦'
+                    )}
                   </div>
                   <div className="px-4 py-3 rounded-2xl rounded-tl-sm bg-white/[0.08] backdrop-blur-xl border border-white/10 text-white text-sm shadow-md">
-                    <MessageContent content={aiStreamingContent} isStreaming />
+                    {aiStreamingContent ? (
+                      <MessageContent content={aiStreamingContent} isStreaming />
+                    ) : (
+                      <div className="flex items-center gap-2 text-xs text-white/75 font-semibold">
+                        <span className="inline-flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-bounce [animation-delay:-0.25s]" />
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-bounce [animation-delay:-0.12s]" />
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-bounce" />
+                        </span>
+                        <span>escrevendo...</span>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -1059,16 +1272,28 @@ export function LazerMessagesView({
               }`}
             >
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-11 h-11 rounded-full bg-gradient-to-tr from-amber-500 to-amber-300 flex items-center justify-center text-white text-base font-black shadow-md shrink-0">
-                  ✦
+                <div className="w-11 h-11 rounded-full overflow-hidden bg-gradient-to-tr from-amber-500 to-amber-300 flex items-center justify-center text-white text-base font-black shadow-md shrink-0 border border-white/15">
+                  {aiAvatarUrl ? (
+                    <img src={aiAvatarUrl} alt={personalAI?.name || 'IA'} className="w-full h-full object-cover" />
+                  ) : (
+                    '✦'
+                  )}
                 </div>
                 <div className="min-w-0">
                   <h4 className="text-xs font-black text-white leading-tight flex items-center gap-1.5">
                     {personalAI?.name || 'Alpha Core'}
                     <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
                   </h4>
-                  <p className="text-[11px] text-white/50 truncate mt-0.5 font-medium">
-                    {aiMessages.length > 0 ? aiMessages[aiMessages.length - 1].content : 'Assistente IA disponível'}
+                  <p
+                    className={`text-[11px] truncate mt-0.5 font-medium ${
+                      isAIStreaming ? 'text-amber-300 animate-pulse font-bold' : 'text-white/50'
+                    }`}
+                  >
+                    {isAIStreaming
+                      ? 'escrevendo...'
+                      : aiMessages.length > 0
+                      ? aiMessages[aiMessages.length - 1].content
+                      : 'Assistente IA disponível'}
                   </p>
                 </div>
               </div>
@@ -1361,6 +1586,22 @@ export function LazerMessagesView({
             </div>
           </div>
         </div>
+      )}
+
+      {/* ── AI PROFILE MODAL ── */}
+      {showAiProfileModal && personalAI?.botname && (
+        <AlphaAIProfileModal
+          botname={personalAI.botname}
+          themeMode={themeMode}
+          isOwner={true}
+          onClose={() => setShowAiProfileModal(false)}
+          onProfileClick={onProfileClick}
+          onChat={() => {
+            setShowAiProfileModal(false);
+            setActiveConversation('alpha-assistant');
+            setMobileView('chat');
+          }}
+        />
       )}
 
       {/* ── IMAGE LIGHTBOX ── */}

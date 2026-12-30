@@ -12,7 +12,9 @@ export interface PendingAction {
     reversible: boolean;
   };
   payload: Record<string, any>;
-  status: 'pending' | 'confirmed' | 'rejected' | 'executed' | 'failed';
+  status: 'pending' | 'confirmed' | 'rejected' | 'executed' | 'reverted' | 'failed';
+  autonomous?: boolean;
+  reason?: string;
 }
 
 export interface ChatMessage {

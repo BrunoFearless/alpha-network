@@ -164,6 +164,67 @@ export class UsersController {
     return { success: true, data: { ...updated, personaUrl: url } };
   }
 
+  // ── Upload de Papel de Parede do Main (ambientSettings.wallpaperUrl) ──
+  @Post('me/ambient/wallpaper')
+  @UseGuards(JwtAuthGuard)
+  @UseInterceptors(FileInterceptor('file', {
+    limits: { fileSize: 25 * 1024 * 1024 },
+    fileFilter: (_, file, cb) => {
+      const allowed = [
+        'image/jpeg', 'image/png', 'image/gif', 'image/webp',
+        'video/mp4', 'video/webm', 'video/quicktime',
+      ];
+      if (!allowed.includes(file.mimetype)) {
+        return cb(new BadRequestException('Formato de papel de parede não suportado.'), false);
+      }
+      cb(null, true);
+    },
+  }))
+  async uploadAmbientWallpaper(
+    @CurrentUser() user: { id: string },
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    if (!file) throw new BadRequestException('Ficheiro em falta.');
+    const url = await this.usersService.saveUserUpload(user.id, 'ambient-wallpaper', file);
+    const wallpaperType = file.mimetype.startsWith('video/') ? 'video' : 'image';
+    const existing = await this.usersService.getProfile(user.id);
+    const ambientSettings = {
+      ...((existing?.ambientSettings as object) || {}),
+      wallpaperUrl: url,
+      wallpaperType,
+    };
+    const updated = await this.usersService.updateProfile(user.id, { ambientSettings });
+    return { success: true, data: { ...updated, wallpaperUrl: url, wallpaperType } };
+  }
+
+  // ── Upload de Foreground do Main (ambientSettings.foregroundUrl) ──
+  @Post('me/ambient/foreground')
+  @UseGuards(JwtAuthGuard)
+  @UseInterceptors(FileInterceptor('file', {
+    limits: { fileSize: 12 * 1024 * 1024 },
+    fileFilter: (_, file, cb) => {
+      const allowed = ['image/png', 'image/webp', 'image/gif', 'image/jpeg'];
+      if (!allowed.includes(file.mimetype)) {
+        return cb(new BadRequestException('Foreground: usa PNG, WebP, GIF ou JPG.'), false);
+      }
+      cb(null, true);
+    },
+  }))
+  async uploadAmbientForeground(
+    @CurrentUser() user: { id: string },
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    if (!file) throw new BadRequestException('Ficheiro em falta.');
+    const url = await this.usersService.saveUserUpload(user.id, 'ambient-foreground', file);
+    const existing = await this.usersService.getProfile(user.id);
+    const ambientSettings = {
+      ...((existing?.ambientSettings as object) || {}),
+      foregroundUrl: url,
+    };
+    const updated = await this.usersService.updateProfile(user.id, { ambientSettings });
+    return { success: true, data: { ...updated, foregroundUrl: url } };
+  }
+
   // ── Activar/desactivar modos ───────────────────────────────────────
   @Patch('me/modes')
   @UseGuards(JwtAuthGuard)

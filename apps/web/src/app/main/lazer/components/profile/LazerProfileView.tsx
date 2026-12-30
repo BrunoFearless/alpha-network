@@ -139,36 +139,201 @@ export function LazerProfileView({ user, isOwnProfile, onEdit, onPostClick, view
   const cardBg = isLight ? 'glass-panel-light' : 'glass-panel-dark';
 
   return (
-    <div className="w-full flex-1 min-h-0 h-full lg:h-[675px] max-w-[1200px] flex flex-col overflow-hidden pl-0 pr-0 py-0 lg:ml-0 lg:pr-0 font-['Nunito',sans-serif]">
-      {/* Main Glass Foreground */}
-      <div
-        className={`flex-1 w-full min-h-0 border-0 md:border-[1.5px] rounded-none md:rounded-[3rem] overflow-hidden relative animate-in fade-in duration-700 z-10 ${cardBg} flex flex-col`}
-        style={{ borderColor: 'rgba(255,255,255,0.06)' }}>
+    <div className="w-full h-full flex items-center justify-center gap-3 sm:gap-4 md:gap-5 overflow-hidden font-['Nunito',sans-serif] animate-in fade-in duration-500 relative">
+      {/* ══════════════════════════════════════════════════════════════════════
+          FLOATING PROFILE CAPSULE SIDEBAR (Padrão Lazer Pill Lateral)
+      ══════════════════════════════════════════════════════════════════════ */}
+      <aside
+        className="hidden md:flex flex-col items-center justify-between w-14 lg:w-16 h-fit py-6 px-2.5 rounded-full border border-white/20 liquid-glass-shell shadow-2xl relative z-40 shrink-0 select-none transition-all duration-300"
+        style={{
+          backdropFilter: 'blur(24px) saturate(140%)',
+          WebkitBackdropFilter: 'blur(24px) saturate(140%)',
+        }}
+      >
+        {/* Specular Edge Highlight */}
+        <div className="absolute top-0 left-1/4 right-1/4 h-[1.5px] rounded-full pointer-events-none bg-gradient-to-r from-transparent via-white/80 to-transparent blur-[0.2px]" />
 
-        {/* Floating Close & Back buttons when modal is opened (sem topbar e sem escurecimento) */}
+        {/* Top: User Avatar */}
+        <button
+          type="button"
+          onClick={() => setActiveTab('chronicles')}
+          className="w-10 h-10 rounded-full overflow-hidden border-2 p-0.5 hover:scale-110 active:scale-95 transition-all cursor-pointer bg-white/5"
+          style={{
+            borderColor: c,
+            boxShadow: `0 0 16px ${c}66`,
+          }}
+          title={user.displayName || user.username || 'Perfil'}
+        >
+          <Avatar
+            src={user.avatarUrl}
+            name={user.displayName || user.username}
+            className="w-full h-full rounded-full object-cover"
+          />
+        </button>
+
+        <div className="w-6 h-px bg-white/10 my-2.5" />
+
+        {/* Profile Section Navigation */}
+        <div className="flex flex-col items-center gap-2.5">
+          {[
+            {
+              id: 'posts' as const,
+              title: 'Postagens',
+              icon: (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                  <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                  <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                  <rect x="14" y="14" width="7" height="7" rx="1.5" />
+                </svg>
+              ),
+            },
+            {
+              id: 'chronicles' as const,
+              title: 'Crônicas',
+              icon: (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z" />
+                  <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+                  <path d="M8 7h8M8 11h6" />
+                </svg>
+              ),
+            },
+            {
+              id: 'media' as const,
+              title: 'Mídia',
+              icon: (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="3" width="18" height="18" rx="3" />
+                  <circle cx="8.5" cy="8.5" r="1.5" />
+                  <polyline points="21 15 16 10 5 21" />
+                </svg>
+              ),
+            },
+            {
+              id: 'music' as const,
+              title: 'Música',
+              icon: (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M9 18V5l12-2v13" />
+                  <circle cx="6" cy="18" r="3" />
+                  <circle cx="18" cy="16" r="3" />
+                </svg>
+              ),
+            },
+            {
+              id: 'about' as const,
+              title: 'Sobre',
+              icon: (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="8" r="4" />
+                  <path d="M20 21a8 8 0 0 0-16 0" />
+                </svg>
+              ),
+            },
+          ].map((item) => {
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                title={item.title}
+                className={`w-10 h-10 rounded-full flex items-center justify-center transition-all cursor-pointer border ${
+                  isActive
+                    ? 'bg-white/15 scale-110 shadow-lg'
+                    : 'border-transparent text-white/50 hover:text-white hover:bg-white/10'
+                }`}
+                style={
+                  isActive
+                    ? {
+                        color: c,
+                        borderColor: `${c}66`,
+                        boxShadow: `0 0 14px ${c}55`,
+                      }
+                    : undefined
+                }
+              >
+                {item.icon}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Profile Actions (Owner) */}
+        {isOwnProfile && (
+          <>
+            <div className="w-6 h-px bg-white/10 my-2.5" />
+            <div className="flex flex-col items-center gap-2.5">
+              {onEdit && (
+                <button
+                  type="button"
+                  onClick={onEdit}
+                  title="Editar Perfil"
+                  className="w-10 h-10 rounded-full flex items-center justify-center text-white/60 hover:text-white hover:bg-white/10 transition-all cursor-pointer border border-transparent"
+                >
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+                  </svg>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowCaptureModal(true)}
+                title="Capturar Perfil"
+                className="w-10 h-10 rounded-full flex items-center justify-center text-white/60 hover:text-white hover:bg-white/10 transition-all cursor-pointer border border-transparent"
+              >
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                  <circle cx="12" cy="13" r="4" />
+                </svg>
+              </button>
+            </div>
+          </>
+        )}
+
+        {/* Back to Lazer Home */}
         {onClose && (
-          <div className="absolute top-3 left-3 right-3 z-40 flex items-center justify-between pointer-events-none">
+          <>
+            <div className="w-6 h-px bg-white/10 my-2.5" />
             <button
               type="button"
               onClick={onClose}
-              className="pointer-events-auto flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/40 hover:bg-black/60 text-white backdrop-blur-md border border-white/20 transition-all cursor-pointer hover:scale-105 active:scale-95 text-xs font-bold"
-              title="Voltar"
+              title="Voltar ao Lazer Home"
+              className="w-10 h-10 rounded-full flex items-center justify-center text-white/60 hover:text-white hover:bg-white/15 border border-white/10 transition-all cursor-pointer hover:scale-105 active:scale-95"
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 10.5L12 3l9 7.5" />
+                <path d="M5 10v10a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V10" />
+              </svg>
+            </button>
+          </>
+        )}
+      </aside>
+
+      {/* Main Glass Foreground (Standard Lazer Shell) */}
+      <div
+        className={`flex-1 min-w-0 h-full border-0 md:border border-white/20 rounded-none md:rounded-[3rem] overflow-hidden relative animate-in fade-in duration-500 z-10 flex flex-col ${
+          isLight ? 'glass-panel-light' : 'liquid-glass-shell'
+        }`}
+      >
+        {/* Specular crest light arc */}
+        <div className="hidden md:block absolute top-0 left-[6%] right-[6%] h-[1.5px] rounded-full pointer-events-none bg-gradient-to-r from-transparent via-white/50 to-transparent blur-[0.3px] z-30" />
+
+        {/* Mobile Floating Back Button when modal is opened */}
+        {onClose && (
+          <div className="md:hidden absolute top-3 left-3 z-40 flex items-center pointer-events-none">
+            <button
+              type="button"
+              onClick={onClose}
+              className="pointer-events-auto flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/40 hover:bg-black/60 text-white backdrop-blur-md border border-white/20 transition-all cursor-pointer active:scale-95 text-xs font-bold"
+              title="Voltar ao Lazer Home"
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M19 12H5M12 5l-7 7 7 7" />
               </svg>
               <span>Voltar</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onClose}
-              className="pointer-events-auto w-8 h-8 rounded-full flex items-center justify-center bg-black/40 hover:bg-black/60 text-white/80 hover:text-white backdrop-blur-md border border-white/20 transition-all cursor-pointer hover:scale-105 active:scale-95"
-              title="Fechar (Esc)"
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M18 6 6 18M6 6l12 12" />
-              </svg>
             </button>
           </div>
         )}
@@ -371,14 +536,14 @@ export function LazerProfileView({ user, isOwnProfile, onEdit, onPostClick, view
         {/* RIGHT AREA */}
         <div className="w-full lg:w-auto lg:flex-1 block lg:flex lg:flex-col min-w-0 relative h-auto lg:h-full overflow-visible lg:overflow-hidden shrink-0 lg:shrink pb-20 lg:pb-0">
 
-          {/* Header & Tabs */}
-          <header className="px-6 lg:px-10 pt-4 lg:pt-10 pb-0 flex flex-col lg:flex-row lg:items-center justify-between border-b border-white/5 shrink-0 overflow-x-auto no-scrollbar">
-            <nav className="flex gap-6 lg:gap-10 w-max lg:w-auto">
+          {/* Header & Tabs (Mobile only — Desktop uses Profile Capsule Sidebar) */}
+          <header className="md:hidden px-6 pt-4 pb-0 flex flex-row items-center justify-between border-b border-white/5 shrink-0 overflow-x-auto no-scrollbar">
+            <nav className="flex gap-6 w-max">
               {[
                 { id: 'posts', label: 'Postagens' },
                 { id: 'chronicles', label: 'Crônicas' },
                 { id: 'media', label: 'Mídia' },
-                { id: 'music', label: '🎵 Música' },
+                { id: 'music', label: 'Música' },
                 { id: 'about', label: 'Sobre' }
               ].map((tab) => (
                 <button

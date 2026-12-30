@@ -5,6 +5,7 @@ import { useWatchStore, Video } from '@/store/watch.store';
 import { useAuthStore } from '@/store/auth.store';
 import { AlphaVideoPlayer } from '@/app/main/lazer/components/watch/AlphaVideoPlayer';
 import { resolveUrl } from '@/lib/api';
+import { extractVideoMetadata, matchKnownCategory } from '@/lib/videoMetadata';
 import { VisionVideoCard, VisionShortCard } from './VisionVideoCard';
 import { WatchChannelProfile } from './WatchChannelProfile';
 
@@ -351,7 +352,12 @@ const glassInput =
 function UploadModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: () => void }) {
   const { accessToken } = useAuthStore();
   const [uploading, setUploading] = useState(false);
+  const [parsingMeta, setParsingMeta] = useState(false);
+  const [metaNotice, setMetaNotice] = useState('');
   const [detectedDuration, setDetectedDuration] = useState<number>(0);
+  const [detectedFormat, setDetectedFormat] = useState<'horizontal' | 'vertical' | null>(null);
+  const [thumbPreviewUrl, setThumbPreviewUrl] = useState<string | null>(null);
+  const [thumbSource, setThumbSource] = useState<'embedded' | 'frame' | 'manual' | null>(null);
   const [state, setState] = useState({
     videoFile: null as File | null,
     thumbnailFile: null as File | null,
@@ -367,6 +373,21 @@ function UploadModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
   const categoryRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    return () => {
+      if (thumbPreviewUrl) URL.revokeObjectURL(thumbPreviewUrl);
+    };
+  }, [thumbPreviewUrl]);
+
+  const setThumbWithPreview = (file: File | null, source: 'embedded' | 'frame' | 'manual' | null) => {
+    setThumbPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return file ? URL.createObjectURL(file) : null;
+    });
+    setThumbSource(source);
+    setState((s) => ({ ...s, thumbnailFile: file }));
+  };
+
+  useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (categoryRef.current && !categoryRef.current.contains(event.target as Node)) {
         setShowCategoryDropdown(false);
@@ -376,21 +397,62 @@ function UploadModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const handleVideoFileChange = (file: File | null) => {
+  const fmtDuration = (secs: number) => {
+    if (!secs || secs <= 0) return '';
+    const m = Math.floor(secs / 60);
+    const s = Math.floor(secs % 60);
+    return `${m}:${s.toString().padStart(2, '0')}`;
+  };
+
+  const handleVideoFileChange = async (file: File | null) => {
     setState((s) => ({ ...s, videoFile: file }));
     setDetectedDuration(0);
+    setDetectedFormat(null);
+    setMetaNotice('');
     if (!file) return;
-    const url = URL.createObjectURL(file);
-    const v = document.createElement('video');
-    v.preload = 'metadata';
-    v.src = url;
-    v.onloadedmetadata = () => {
-      if (v.duration && isFinite(v.duration) && v.duration > 0) {
-        setDetectedDuration(Math.round(v.duration));
+
+    setParsingMeta(true);
+    try {
+      const meta = await extractVideoMetadata(file);
+      const validCats = CATEGORIES.filter((cat) => cat !== 'Todos');
+      const matchedCat = matchKnownCategory(meta.category, validCats);
+      const cleanCat = matchedCat ? matchedCat.replace(/\s*[^\w\s&]+$/u, '').trim() : undefined;
+
+      const filled: string[] = [];
+      if (meta.title) filled.push('título');
+      if (meta.description) filled.push('descrição');
+      if (cleanCat) filled.push('categoria');
+      if (meta.tags) filled.push('tags');
+      if (meta.duration) filled.push(`duração (${fmtDuration(meta.duration)})`);
+      if (meta.format) filled.push(meta.format === 'vertical' ? 'formato vertical' : 'formato horizontal');
+      if (meta.thumbnailFile) {
+        filled.push(meta.thumbnailSource === 'embedded' ? 'capa embutida' : 'miniatura gerada');
       }
-      URL.revokeObjectURL(url);
-    };
-    v.onerror = () => URL.revokeObjectURL(url);
+
+      if (meta.duration) setDetectedDuration(meta.duration);
+      if (meta.format) setDetectedFormat(meta.format);
+
+      setState((s) => ({
+        ...s,
+        title: meta.title || s.title,
+        description: meta.description || s.description,
+        category: cleanCat || s.category,
+        format: meta.format || s.format,
+        tags: meta.tags || s.tags,
+      }));
+
+      if (meta.thumbnailFile) {
+        setThumbWithPreview(meta.thumbnailFile, meta.thumbnailSource || 'frame');
+      }
+
+      if (filled.length > 0) {
+        setMetaNotice(`Preenchido automaticamente: ${filled.join(', ')}.`);
+      }
+    } catch {
+      // Ignore parse failures silently
+    } finally {
+      setParsingMeta(false);
+    }
   };
 
   const handleUpload = async () => {
@@ -463,7 +525,19 @@ function UploadModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
             {/* Video File Dropzone */}
             <div
               onClick={() => videoInputRef.current?.click()}
-              className={`w-full py-6 px-4 rounded-2xl border-2 border-dashed flex flex-col items-center justify-center gap-2 cursor-pointer transition-all ${
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const dropped = e.dataTransfer.files?.[0] || null;
+                if (dropped && dropped.type.startsWith('video/')) {
+                  handleVideoFileChange(dropped);
+                }
+              }}
+              className={`w-full py-6 px-4 rounded-2xl border-2 border-dashed flex flex-col items-center justify-center gap-1.5 cursor-pointer transition-all ${
                 state.videoFile
                   ? 'border-[#ef4444]/70 bg-[#ef4444]/10 text-white'
                   : 'border-white/15 hover:border-white/30 hover:bg-white/[0.03] text-white/50'
@@ -474,29 +548,72 @@ function UploadModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
                 <polyline points="17 8 12 3 7 8" />
                 <line x1="12" y1="3" x2="12" y2="15" />
               </svg>
-              <p className="text-xs font-bold text-center">
-                {state.videoFile ? state.videoFile.name : 'Selecionar arquivo de vídeo (MP4, WebM, MOV)'}
+              <p className="text-xs font-bold text-center truncate max-w-full px-2">
+                {state.videoFile ? state.videoFile.name : 'Selecionar ou arrastar arquivo de vídeo (MP4, WebM, MOV)'}
               </p>
+              {parsingMeta && (
+                <span className="text-[10px] font-bold text-[#ef4444] animate-pulse">
+                  A analisar vídeo e a gerar miniatura...
+                </span>
+              )}
+              {!parsingMeta && state.videoFile && (detectedDuration > 0 || detectedFormat) && (
+                <span className="text-[10px] font-bold text-white/55">
+                  {[
+                    detectedDuration > 0 ? `Duração: ${fmtDuration(detectedDuration)}` : '',
+                    detectedFormat ? (detectedFormat === 'vertical' ? 'Vertical' : 'Horizontal') : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              )}
             </div>
-            <input ref={videoInputRef} type="file" accept="video/*" className="hidden" onChange={(e) => handleVideoFileChange(e.target.files?.[0] || null)} />
+            <input ref={videoInputRef} type="file" accept="video/*,.mp4,.mov,.m4v,.webm,.mkv" className="hidden" onChange={(e) => handleVideoFileChange(e.target.files?.[0] || null)} />
+
+            {metaNotice && (
+              <div className="px-3.5 py-2 rounded-xl bg-emerald-500/10 border border-emerald-400/30 text-emerald-300 text-[11px] font-bold flex items-center gap-2">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+                <span className="leading-snug">{metaNotice}</span>
+              </div>
+            )}
 
             {/* Thumbnail */}
             <div
               onClick={() => thumbInputRef.current?.click()}
-              className={`w-full h-14 rounded-2xl border flex items-center justify-center gap-3 cursor-pointer transition-all ${
+              className={`w-full rounded-2xl border flex items-center gap-3 cursor-pointer transition-all p-2.5 ${
                 state.thumbnailFile ? 'border-red-400/50 bg-red-400/10' : 'border-white/10 hover:border-white/20 hover:bg-white/[0.03]'
               }`}
             >
-              <svg className={state.thumbnailFile ? 'text-red-300' : 'text-white/30'} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-                <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
-                <circle cx="9" cy="9" r="2" />
-                <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
-              </svg>
-              <p className="text-xs font-bold text-white/50">
-                {state.thumbnailFile ? state.thumbnailFile.name : 'Miniatura / Poster (opcional)'}
-              </p>
+              {thumbPreviewUrl ? (
+                <div className="w-20 h-12 rounded-xl overflow-hidden border border-white/20 shrink-0 bg-black/50">
+                  <img src={thumbPreviewUrl} alt="" className="w-full h-full object-cover" />
+                </div>
+              ) : (
+                <div className="w-16 h-12 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center shrink-0">
+                  <svg className="text-white/30" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                    <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
+                    <circle cx="9" cy="9" r="2" />
+                    <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+                  </svg>
+                </div>
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold text-white/85 truncate">
+                  {state.thumbnailFile ? state.thumbnailFile.name : 'Miniatura / Poster (opcional)'}
+                </p>
+                <p className="text-[10px] text-white/40 truncate">
+                  {thumbSource === 'embedded'
+                    ? 'Capa extraída do vídeo — clique para trocar'
+                    : thumbSource === 'frame'
+                    ? 'Frame capturado automaticamente — clique para trocar'
+                    : thumbSource === 'manual'
+                    ? 'Miniatura personalizada selecionada'
+                    : 'Será capturada automaticamente do vídeo'}
+                </p>
+              </div>
             </div>
-            <input ref={thumbInputRef} type="file" accept="image/*" className="hidden" onChange={(e) => setState((s) => ({ ...s, thumbnailFile: e.target.files?.[0] || null }))} />
+            <input ref={thumbInputRef} type="file" accept="image/*" className="hidden" onChange={(e) => setThumbWithPreview(e.target.files?.[0] || null, e.target.files?.[0] ? 'manual' : null)} />
 
             {/* Title */}
             <input

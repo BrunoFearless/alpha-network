@@ -49,6 +49,16 @@ interface GroqMessage {
   content: string;
 }
 
+export const GROQ_MODEL_OPTIONS = [
+  { id: 'openai/gpt-oss-20b', label: 'GPT-OSS 20B', desc: 'Rápido e leve' },
+  { id: 'openai/gpt-oss-120b', label: 'GPT-OSS 120B', desc: 'Mais potente' },
+  { id: 'qwen/qwen3.8-27b', label: 'Qwen 3.8 27B', desc: 'Equilibrado e multilíngue' },
+  { id: 'openai/gpt-oss-safeguard-20b', label: 'Safeguard 20B', desc: 'Alternativo' },
+] as const;
+
+export const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-20b';
+const MODEL_STORAGE_KEY = 'alpha_core_selected_model';
+
 async function callAlphaProxyStreaming(
   messages: GroqMessage[],
   systemPrompt: string,
@@ -57,12 +67,14 @@ async function callAlphaProxyStreaming(
   onDone: () => void,
   onError: (err: string) => void,
   tools?: any[],
-  isRetry = false
+  isRetry = false,
+  model?: string
 ): Promise<void> {
   const token = (useAuthStore.getState() as any).accessToken;
   try {
     const body: any = { messages, systemPrompt };
     if (tools && tools.length > 0) body.tools = tools;
+    if (model) body.model = model;
 
     const response = await fetch(ALPHA_API_CHAT, {
       method: 'POST',
@@ -77,7 +89,7 @@ async function callAlphaProxyStreaming(
       if (response.status === 401 && !isRetry) {
         const refreshed = await (useAuthStore.getState() as any).refresh();
         if (refreshed) {
-          return callAlphaProxyStreaming(messages, systemPrompt, onChunk, onAction, onDone, onError, tools, true);
+          return callAlphaProxyStreaming(messages, systemPrompt, onChunk, onAction, onDone, onError, tools, true, model);
         }
       }
       const err = await response.text();
@@ -257,6 +269,264 @@ const PLATFORM_TOOLS = [
       },
     },
   },
+  {
+    name: 'update_name_style',
+    description: 'Altera a fonte, efeito ou cor do nome no perfil do utilizador.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        nameFont: { type: 'string', description: 'Fonte do nome.' },
+        nameEffect: { type: 'string', description: 'Efeito do nome.' },
+        nameColor: { type: 'string', description: 'Cor do nome em formato HEX.' },
+      },
+    },
+  },
+  {
+    name: 'accept_friend_request',
+    description: 'Aceita um pedido de amizade pendente recebido.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        friendshipId: { type: 'string', description: 'ID do pedido de amizade.' },
+        fromUserId: { type: 'string', description: 'Username ou ID de quem enviou o pedido.' },
+      },
+    },
+  },
+  {
+    name: 'reject_friend_request',
+    description: 'Rejeita um pedido de amizade pendente recebido.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        friendshipId: { type: 'string', description: 'ID do pedido de amizade.' },
+        fromUserId: { type: 'string', description: 'Username ou ID de quem enviou o pedido.' },
+      },
+    },
+  },
+  {
+    name: 'read_my_posts',
+    description: 'Lê as publicações recentes do utilizador com contagem de reações e comentários.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'number', description: 'Quantidade máxima (1-20).' },
+      },
+    },
+  },
+  {
+    name: 'read_conversations',
+    description: 'Lista as conversas privadas (DMs) do utilizador com as últimas mensagens.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'number', description: 'Quantidade máxima de conversas (1-10).' },
+      },
+    },
+  },
+  {
+    name: 'read_conversation_messages',
+    description: 'Lê o histórico recente de uma conversa privada específica por conversationId ou username.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        conversationId: { type: 'string', description: 'ID da conversa.' },
+        username: { type: 'string', description: 'Username ou nome da pessoa na conversa.' },
+        limit: { type: 'number', description: 'Quantidade de mensagens (1-40).' },
+      },
+    },
+  },
+  {
+    name: 'send_dm',
+    description: 'Envia uma mensagem privada (DM) para uma conversa ou utilizador.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        conversationId: { type: 'string', description: 'ID da conversa existente.' },
+        toUserId: { type: 'string', description: 'Username ou ID do destinatário.' },
+        content: { type: 'string', description: 'Texto da mensagem a enviar.' },
+      },
+      required: ['content'],
+    },
+  },
+  {
+    name: 'read_feed',
+    description: 'Lê publicações recentes do feed do Lazer, com filtro opcional por texto.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Texto ou termo para pesquisar nos posts.' },
+        limit: { type: 'number', description: 'Quantidade máxima (1-20).' },
+      },
+    },
+  },
+  {
+    name: 'comment_on_post',
+    description: 'Comenta ou responde numa publicação do Lazer.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        postId: { type: 'string', description: 'ID da publicação.' },
+        content: { type: 'string', description: 'Texto do comentário.' },
+        parentId: { type: 'string', description: 'ID do comentário pai (se for resposta).' },
+      },
+      required: ['postId', 'content'],
+    },
+  },
+  {
+    name: 'react_to_post',
+    description: 'Adiciona, altera ou remove uma reação/voto numa publicação do Lazer.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        postId: { type: 'string', description: 'ID da publicação.' },
+        type: { type: 'string', description: 'Tipo de reação (ex: like, upvote, downvote).' },
+      },
+      required: ['postId'],
+    },
+  },
+  {
+    name: 'edit_post',
+    description: 'Edita o conteúdo de uma publicação existente do utilizador.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        postId: { type: 'string', description: 'ID da publicação a editar.' },
+        content: { type: 'string', description: 'Novo conteúdo da publicação.' },
+      },
+      required: ['postId', 'content'],
+    },
+  },
+  {
+    name: 'pin_post',
+    description: 'Fixa ou desafixa uma publicação do utilizador.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        postId: { type: 'string', description: 'ID da publicação.' },
+        isPinned: { type: 'boolean', description: 'true para fixar, false para desafixar.' },
+      },
+      required: ['postId'],
+    },
+  },
+  {
+    name: 'read_notifications',
+    description: 'Lê as notificações recentes do utilizador na Alpha Network.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        onlyUnread: { type: 'boolean', description: 'Se true, retorna apenas não lidas.' },
+        limit: { type: 'number', description: 'Quantidade máxima (1-25).' },
+      },
+    },
+  },
+  {
+    name: 'list_my_communities',
+    description: 'Lista as guildas/comunidades em que o utilizador participa.',
+    input_schema: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
+    name: 'read_community_posts',
+    description: 'Lê as publicações/debates recentes de uma comunidade (pública ou em que seja membro).',
+    input_schema: {
+      type: 'object',
+      properties: {
+        communityId: { type: 'string', description: 'ID da comunidade.' },
+        communityName: { type: 'string', description: 'Nome da comunidade.' },
+        limit: { type: 'number', description: 'Quantidade máxima (1-20).' },
+      },
+    },
+  },
+  {
+    name: 'create_community_post',
+    description: 'Publica uma nova discussão ou post dentro de uma guilda/comunidade em que o utilizador é membro.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        communityId: { type: 'string', description: 'ID da guilda.' },
+        communityName: { type: 'string', description: 'Nome da guilda.' },
+        title: { type: 'string', description: 'Título opcional do debate.' },
+        content: { type: 'string', description: 'Conteúdo da publicação.' },
+      },
+      required: ['content'],
+    },
+  },
+  {
+    name: 'vote_post',
+    description: 'Faz upvote ou downvote numa publicação/debate acessível.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        postId: { type: 'string', description: 'ID da publicação.' },
+        voteType: { type: 'string', enum: ['upvote', 'downvote'], description: 'Tipo de voto.' },
+      },
+      required: ['postId', 'voteType'],
+    },
+  },
+  {
+    name: 'mark_notification_read',
+    description: 'Marca uma notificação específica ou todas como lidas.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        notificationId: { type: 'string', description: 'ID da notificação.' },
+        markAll: { type: 'boolean', description: 'Se true, marca todas as notificações como lidas.' },
+      },
+    },
+  },
+  {
+    name: 'read_my_music',
+    description: 'Lista as músicas publicadas pelo utilizador na Alpha Music.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'number', description: 'Quantidade máxima (1-25).' },
+      },
+    },
+  },
+  {
+    name: 'read_playlists',
+    description: 'Lista as playlists do utilizador na Alpha Music.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'number', description: 'Quantidade máxima (1-20).' },
+      },
+    },
+  },
+  {
+    name: 'read_my_videos',
+    description: 'Lista os vídeos publicados pelo utilizador no Alpha Watch.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'number', description: 'Quantidade máxima (1-20).' },
+      },
+    },
+  },
+  {
+    name: 'read_watch_feed',
+    description: 'Lista vídeos populares ou filtrados por categoria no Alpha Watch.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        category: { type: 'string', description: 'Categoria ou termo de pesquisa.' },
+        limit: { type: 'number', description: 'Quantidade máxima (1-20).' },
+      },
+    },
+  },
+  {
+    name: 'read_my_arts',
+    description: 'Lista as artes publicadas e coleções do utilizador na Alpha Art.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'number', description: 'Quantidade máxima (1-20).' },
+      },
+    },
+  },
 ];
 
 // ── Main hook ──────────────────────────────────────────────────────────────
@@ -275,6 +545,24 @@ export function useAlphaCore(options: UseAlphaCoreOptions = {}) {
 
   const [personalAI, setPersonalAI] = useState<any>(null);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [selectedModel, setSelectedModelState] = useState<string>(() => {
+    if (typeof window === 'undefined') return DEFAULT_GROQ_MODEL;
+    try {
+      const saved = localStorage.getItem(MODEL_STORAGE_KEY);
+      if (saved && GROQ_MODEL_OPTIONS.some((m) => m.id === saved)) {
+        return saved;
+      }
+    } catch {}
+    return DEFAULT_GROQ_MODEL;
+  });
+
+  const setSelectedModel = useCallback((modelId: string) => {
+    setSelectedModelState(modelId);
+    try {
+      localStorage.setItem(MODEL_STORAGE_KEY, modelId);
+    } catch {}
+  }, []);
+
   const abortRef = useRef<boolean>(false);
 
   const capabilities = options.capabilities ?? ['chat'];
@@ -408,8 +696,10 @@ export function useAlphaCore(options: UseAlphaCoreOptions = {}) {
         options.onError?.(err);
       },
       hasPlatformActions ? PLATFORM_TOOLS : undefined,
+      false,
+      selectedModel,
     );
-  }, [messages, isStreaming, systemPrompt, hasPlatformActions, accessToken, options]);
+  }, [messages, isStreaming, systemPrompt, hasPlatformActions, accessToken, options, selectedModel]);
 
   // ── Action: Confirm ────────────────────────────────────────────────────
 
@@ -468,6 +758,28 @@ export function useAlphaCore(options: UseAlphaCoreOptions = {}) {
     }
   }, [accessToken, messages, updateMessage]);
 
+  // ── Action: Revert ─────────────────────────────────────────────────────
+
+  const revertAction = useCallback(async (msgId: string, actionRecordId: string) => {
+    const targetMsg = messages.find(m => m.id === msgId);
+    if (!accessToken || !targetMsg?.pendingActions) return;
+    try {
+      const res = await fetch(`${ALPHA_API_ACTIONS}/${actionRecordId}/revert`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${accessToken}` },
+      });
+      if (res.ok) {
+        updateMessage(msgId, {
+          pendingActions: targetMsg.pendingActions.map((a: PendingAction) =>
+            a.actionId === actionRecordId ? { ...a, status: 'reverted' } : a
+          ),
+        });
+      }
+    } catch {
+      // ignore
+    }
+  }, [accessToken, messages, updateMessage]);
+
   // ── Misc ───────────────────────────────────────────────────────────────
 
   const stopStreaming = useCallback(() => {
@@ -518,9 +830,13 @@ export function useAlphaCore(options: UseAlphaCoreOptions = {}) {
     stopStreaming,
     clearHistory,
     hasPlatformActions,
+    selectedModel,
+    setSelectedModel,
+    availableModels: GROQ_MODEL_OPTIONS,
     sendQuickPrompt,
     confirmAction,
     rejectAction,
+    revertAction,
     capabilities,
   };
 }

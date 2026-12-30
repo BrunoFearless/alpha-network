@@ -5,13 +5,12 @@
 // ════════════════════════════════════════════════════════════════════════════
 
 import React, { useState, useEffect } from 'react';
+import { useAuthStore } from '@/store/auth.store';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
 function authHeaders() {
-  const token = typeof window !== 'undefined'
-    ? (window as any).__ALPHA_TOKEN__ ?? ''
-    : '';
+  const token = useAuthStore.getState().accessToken ?? '';
   return { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
 }
 

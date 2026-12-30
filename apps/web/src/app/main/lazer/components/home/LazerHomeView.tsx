@@ -1237,7 +1237,8 @@ function WatchingWidget({ c, isLight, textPrimary, textSecondary, borderCol, car
 
 function HotDiscussionsWidget({ c, discussions, onOpenThread, onVerTodos }: any) {
   return (
-    <div className="rounded-[2.2rem] p-5 bg-white/[0.03] hover:bg-white/[0.06] border border-white/10 hover:border-white/20 backdrop-blur-2xl transition-all shadow-xl">
+    <div className="rounded-[2.2rem] p-5 liquid-glass-shell relative overflow-hidden transition-all">
+      <div className="hidden md:block absolute top-0 left-[12%] right-[12%] h-[1px] rounded-full pointer-events-none bg-gradient-to-r from-transparent via-white/45 to-transparent" />
       <div className="flex items-center gap-2 mb-3.5">
         <div className="w-7 h-7 rounded-xl bg-amber-500/10 text-amber-400 flex items-center justify-center border border-amber-500/20">
           <IconMessageSquare />
@@ -2582,21 +2583,20 @@ export function LazerHomeView({ user, onProfileClick, onCommunityClick, initialP
         onCapturePost={(p: any) => setCapturingPost(p)}
         onForkPost={(p: any) => setForkingPost(p)} />
 
+      {showTropesModal ? (
+        <TropesModal
+          c={c}
+          isLight={isLight}
+          initialSection={tropesModalSection}
+          onClose={() => setShowTropesModal(false)}
+          onTropeClick={(t) => { setActiveTag(t); setActiveTab(''); setShowTropesModal(false); }}
+          onCommunityClick={(cid) => onCommunityClick?.(cid)}
+          onProfileClick={onProfileClick}
+        />
+      ) : (
       <div className="h-full w-full font-['Nunito',sans-serif] relative rounded-none md:rounded-[3rem] border-0 md:border border-white/20 liquid-glass-shell flex flex-col overflow-hidden transition-all duration-300">
         {/* Specular crest light arc */}
         <div className="hidden md:block absolute top-0 left-[6%] right-[6%] h-[1.5px] rounded-full pointer-events-none bg-gradient-to-r from-transparent via-white/50 to-transparent blur-[0.3px] z-30" />
-
-        {showTropesModal && (
-          <TropesModal
-            c={c}
-            isLight={isLight}
-            initialSection={tropesModalSection}
-            onClose={() => setShowTropesModal(false)}
-            onTropeClick={(t) => { setActiveTag(t); setActiveTab(''); setShowTropesModal(false); }}
-            onCommunityClick={(cid) => onCommunityClick?.(cid)}
-            onProfileClick={onProfileClick}
-          />
-        )}
 
         <DiscussionThreadModal
           post={
@@ -2611,6 +2611,8 @@ export function LazerHomeView({ user, onProfileClick, onCommunityClick, initialP
           onProfileClick={onProfileClick}
           onCommunityClick={(cid) => onCommunityClick?.(cid)}
           onTropeClick={(t) => { setActiveTag(t); setActiveTab(''); setOpenDebateId(null); }}
+          relatedPosts={trendingDiscussions}
+          onSelectPost={(p) => setOpenDebateId(p.id)}
           accentColor={c}
           isLight={isLight}
         />
@@ -2754,12 +2756,12 @@ export function LazerHomeView({ user, onProfileClick, onCommunityClick, initialP
           </div>
         </div>
 
-        {/* ── Main 3-Column Spatial Grid ── */}
-        <div className="flex-1 overflow-y-auto p-3 md:p-4 lg:p-6 custom-scrollbar">
-          <div className="w-full grid grid-cols-1 lg:grid-cols-[230px_1fr_240px] xl:grid-cols-[260px_1fr_290px] gap-6 items-start">
+        {/* ── Main 3-Column Spatial Grid (Independent Column Scroll on Desktop) ── */}
+        <div className="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden px-3 md:px-4 lg:px-6 custom-scrollbar">
+          <div className="w-full lg:h-full min-h-0 grid grid-cols-1 lg:grid-cols-[230px_1fr_240px] xl:grid-cols-[260px_1fr_290px] gap-6 items-start lg:items-stretch">
 
             {/* ── Left Column: Alpha Identity & Spatial Pilot Station ── */}
-            <aside className="hidden lg:flex flex-col gap-5 sticky top-6">
+            <aside className="hidden lg:flex flex-col gap-5 h-full min-h-0 overflow-y-auto overscroll-contain custom-scrollbar py-4 lg:py-6 pr-1">
               {/* User Holo-Card */}
               <div className="rounded-[2.4rem] overflow-hidden bg-white/[0.03] hover:bg-white/[0.06] border border-white/15 hover:border-white/25 backdrop-blur-2xl transition-all duration-300 shadow-xl relative group">
                 <div className="absolute top-0 left-0 right-0 h-24 bg-gradient-to-b from-white/10 via-transparent to-transparent pointer-events-none" />
@@ -2879,9 +2881,9 @@ export function LazerHomeView({ user, onProfileClick, onCommunityClick, initialP
             </aside>
 
             {/* ── Center Column: The Stream of Chronicles ── */}
-            <main className="flex flex-col gap-5 w-full">
+            <main className="flex flex-col gap-5 w-full lg:h-full min-h-0 lg:overflow-y-auto lg:overscroll-contain custom-scrollbar py-3 md:py-4 lg:py-6 lg:pr-1">
               {/* Tabs Segmented Capsule */}
-              <div className="p-1.5 rounded-full bg-white/[0.03] border border-white/10 backdrop-blur-2xl flex items-center gap-1.5 overflow-x-auto custom-scrollbar">
+              <div className="shrink-0 p-1.5 rounded-full bg-white/[0.03] border border-white/10 backdrop-blur-2xl flex items-center gap-1.5 overflow-x-auto custom-scrollbar">
                 {TABS.map((tab) => {
                   const isTabActive = activeTab === tab.id;
                   return (
@@ -3116,7 +3118,8 @@ export function LazerHomeView({ user, onProfileClick, onCommunityClick, initialP
 
               {/* ── Dedicated Compact Hot Discussions Feed inside Lazer ── */}
               {(activeTab === 'For You' || activeTab === 'Discussions') && !searchQuery && !activeTag && trendingDiscussions.length > 0 && (
-                <section className="rounded-[2.2rem] p-4 sm:p-5 bg-white/[0.03] border border-white/15 backdrop-blur-2xl shadow-xl flex flex-col gap-3.5">
+                <section className="rounded-[2.2rem] p-4 sm:p-5 liquid-glass-shell relative overflow-hidden flex flex-col gap-3.5">
+                  <div className="hidden md:block absolute top-0 left-[8%] right-[8%] h-[1px] rounded-full pointer-events-none bg-gradient-to-r from-transparent via-white/50 to-transparent" />
                   <div className="flex items-center justify-between gap-2 px-1">
                     <div className="flex items-center gap-2">
                       <span className="w-7 h-7 rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/25 flex items-center justify-center text-xs">
@@ -3270,7 +3273,7 @@ export function LazerHomeView({ user, onProfileClick, onCommunityClick, initialP
             </main>
 
             {/* ── Right Column: Alpha Radar & Live Signals ── */}
-            <aside className="hidden lg:flex flex-col gap-5 sticky top-6">
+            <aside className="hidden lg:flex flex-col gap-5 h-full min-h-0 overflow-y-auto overscroll-contain custom-scrollbar py-4 lg:py-6 pr-1">
               {/* Comunidades em Órbita */}
               <div className="rounded-[2.2rem] p-5 bg-white/[0.03] hover:bg-white/[0.06] border border-white/10 hover:border-white/20 backdrop-blur-2xl transition-all shadow-xl">
                 <div className="flex items-center gap-2 mb-3.5">
@@ -3335,6 +3338,7 @@ export function LazerHomeView({ user, onProfileClick, onCommunityClick, initialP
           </div>
         </div>
       </div>
+      )}
     </>
   );
 }

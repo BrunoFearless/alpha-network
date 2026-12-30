@@ -111,10 +111,9 @@ export function TropesModal({
     });
   }, [trendingDiscussions, scopeFilter]);
 
-  const bgStyle = isLight ? 'rgba(255, 255, 255, 0.94)' : 'rgba(5, 5, 10, 0.96)';
   const textPrimary = isLight ? 'text-black' : 'text-white';
   const textSecondary = isLight ? 'text-black/60' : 'text-white/60';
-  const cardBgStyle = isLight ? 'rgba(255, 255, 255, 0.7)' : 'rgba(255, 255, 255, 0.03)';
+  const cardBgStyle = isLight ? 'rgba(255, 255, 255, 0.42)' : 'rgba(255, 255, 255, 0.04)';
   const borderCol = isLight ? `${c}30` : `${c}20`;
 
   const openThreadPost = openThreadId
@@ -123,16 +122,22 @@ export function TropesModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col font-[Nunito,sans-serif] h-[100dvh]"
-      style={{ background: bgStyle, backdropFilter: 'blur(40px)' }}
+      className={`h-full w-full font-['Nunito',sans-serif] relative rounded-none md:rounded-[3rem] border-0 md:border flex flex-col overflow-hidden transition-all duration-300 animate-in fade-in ${
+        isLight
+          ? 'glass-modal-light md:border-slate-200 text-slate-900'
+          : 'liquid-glass-shell md:border-white/20 text-white'
+      }`}
     >
+      {/* Specular crest light arc */}
+      <div className="hidden md:block absolute top-0 left-[6%] right-[6%] h-[1.5px] rounded-full pointer-events-none bg-gradient-to-r from-transparent via-white/50 to-transparent blur-[0.3px] z-30" />
+
       {/* Background Orbs */}
       <div
-        className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full opacity-20 blur-[120px] pointer-events-none"
+        className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full opacity-15 blur-[120px] pointer-events-none"
         style={{ background: c }}
       />
       <div
-        className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] rounded-full opacity-20 blur-[100px] pointer-events-none"
+        className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] rounded-full opacity-15 blur-[100px] pointer-events-none"
         style={{ background: '#fbbf24' }}
       />
 
@@ -556,6 +561,8 @@ export function TropesModal({
           setSelectedTrope(trope);
           setSection('debates');
         }}
+        relatedPosts={trendingDiscussions}
+        onSelectPost={(p) => setOpenThreadId(p.id)}
         accentColor={c}
         isLight={isLight}
       />

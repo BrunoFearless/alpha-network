@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { useMusicStore, Track, Playlist, RegisteredArtist } from '@/store/music.store';
 import { useAuthStore } from '@/store/auth.store';
 import { resolveUrl } from '@/lib/api';
+import { extractAudioMetadata, matchKnownGenre } from '@/lib/audioMetadata';
 import { MusicArtistProfile } from './MusicArtistProfile';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
@@ -232,6 +233,10 @@ function UploadTrackModal({
   const { accessToken } = useAuthStore();
   const { artists } = useMusicStore();
   const [uploading, setUploading] = useState(false);
+  const [parsingMeta, setParsingMeta] = useState(false);
+  const [metaNotice, setMetaNotice] = useState('');
+  const [detectedDuration, setDetectedDuration] = useState<number | null>(null);
+  const [coverPreviewUrl, setCoverPreviewUrl] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [state, setState] = useState({
     title: '',
@@ -244,6 +249,74 @@ function UploadTrackModal({
   });
   const audioInputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    return () => {
+      if (coverPreviewUrl) URL.revokeObjectURL(coverPreviewUrl);
+    };
+  }, [coverPreviewUrl]);
+
+  const setCoverWithPreview = (file: File | null) => {
+    setCoverPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return file ? URL.createObjectURL(file) : null;
+    });
+    setState((s) => ({ ...s, coverFile: file }));
+  };
+
+  const handleAudioFileSelected = async (file: File | null) => {
+    if (!file) {
+      setState((s) => ({ ...s, audioFile: null }));
+      setDetectedDuration(null);
+      setMetaNotice('');
+      return;
+    }
+
+    setState((s) => ({ ...s, audioFile: file }));
+    setParsingMeta(true);
+    setMetaNotice('');
+
+    try {
+      const meta = await extractAudioMetadata(file);
+      const validGenres = GENRES.filter((g) => g !== 'Todos');
+      const matchedGenre = matchKnownGenre(meta.genre, validGenres);
+
+      const filledFields: string[] = [];
+      if (meta.title) filledFields.push('título');
+      if (meta.artist) filledFields.push('artista');
+      if (meta.album) filledFields.push('álbum');
+      if (matchedGenre) filledFields.push('género');
+      if (meta.lyrics) filledFields.push('letra');
+      if (meta.coverFile) filledFields.push('capa');
+
+      setDetectedDuration(meta.duration ?? null);
+
+      setState((s) => ({
+        ...s,
+        title: meta.title || s.title,
+        artist: meta.artist || s.artist,
+        album: meta.album || s.album,
+        genre: matchedGenre || s.genre,
+        lyricsRaw: meta.lyrics || s.lyricsRaw,
+      }));
+
+      if (meta.coverFile) {
+        setCoverWithPreview(meta.coverFile);
+      }
+
+      if (filledFields.length > 0) {
+        const prefix =
+          meta.source === 'tags'
+            ? 'Preenchido automaticamente:'
+            : 'Extraído do nome do ficheiro:';
+        setMetaNotice(`${prefix} ${filledFields.join(', ')}.`);
+      }
+    } catch {
+      // Ignore parse failures silently
+    } finally {
+      setParsingMeta(false);
+    }
+  };
 
   const handleSubmit = async () => {
     if (!state.audioFile || !state.title.trim() || !state.artist.trim() || !accessToken) return;
@@ -321,7 +394,19 @@ function UploadTrackModal({
           {/* Audio File */}
           <div
             onClick={() => audioInputRef.current?.click()}
-            className={`w-full h-24 rounded-2xl border-2 border-dashed flex flex-col items-center justify-center gap-2 cursor-pointer transition-all ${
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              const dropped = e.dataTransfer.files?.[0] || null;
+              if (dropped && dropped.type.startsWith('audio/')) {
+                handleAudioFileSelected(dropped);
+              }
+            }}
+            className={`w-full h-24 rounded-2xl border-2 border-dashed flex flex-col items-center justify-center gap-1.5 cursor-pointer transition-all ${
               state.audioFile
                 ? 'border-[#1ed760] bg-[#1ed760]/10 text-white'
                 : 'border-white/20 hover:border-[#1ed760]/50 hover:bg-white/[0.04] text-white/50'
@@ -332,39 +417,71 @@ function UploadTrackModal({
               <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
             </svg>
             <p className="text-xs font-bold text-center px-4 truncate max-w-full">
-              {state.audioFile ? state.audioFile.name : 'Selecionar arquivo de áudio (MP3, WAV, OGG) *'}
+              {state.audioFile ? state.audioFile.name : 'Selecionar ou arrastar arquivo de áudio (MP3, FLAC, M4A, WAV) *'}
             </p>
+            {parsingMeta && (
+              <span className="text-[10px] font-bold text-[#1ed760] animate-pulse">
+                A ler metadados da música...
+              </span>
+            )}
+            {!parsingMeta && detectedDuration !== null && state.audioFile && (
+              <span className="text-[10px] font-bold text-white/50">
+                Duração detetada: {fmtTime(detectedDuration)}
+              </span>
+            )}
           </div>
           <input
             ref={audioInputRef}
             type="file"
-            accept="audio/*"
+            accept="audio/*,.mp3,.flac,.m4a,.wav,.ogg,.aac"
             className="hidden"
-            onChange={(e) => setState((s) => ({ ...s, audioFile: e.target.files?.[0] || null }))}
+            onChange={(e) => handleAudioFileSelected(e.target.files?.[0] || null)}
           />
+
+          {metaNotice && (
+            <div className="px-3.5 py-2 rounded-xl bg-[#1ed760]/10 border border-[#1ed760]/30 text-[#7ff0a7] text-[11px] font-bold flex items-center gap-2">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0">
+                <polyline points="20 6 9 17 4 12" />
+              </svg>
+              <span className="leading-snug">{metaNotice}</span>
+            </div>
+          )}
 
           {/* Cover Art */}
           <div
             onClick={() => coverInputRef.current?.click()}
-            className={`w-full h-14 rounded-2xl border flex items-center justify-center gap-3 cursor-pointer transition-all ${
+            className={`w-full rounded-2xl border flex items-center gap-3 cursor-pointer transition-all p-2.5 ${
               state.coverFile ? 'border-green-400/50 bg-green-400/10 text-white' : 'border-white/10 hover:border-white/20 hover:bg-white/[0.03] text-white/50'
             }`}
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-              <circle cx="8.5" cy="8.5" r="1.5" />
-              <polyline points="21 15 16 10 5 21" />
-            </svg>
-            <p className="text-xs font-bold truncate max-w-[280px]">
-              {state.coverFile ? state.coverFile.name : 'Capa da Música / Álbum (opcional)'}
-            </p>
+            {coverPreviewUrl ? (
+              <div className="w-12 h-12 rounded-xl overflow-hidden border border-white/20 shrink-0 bg-black/40">
+                <img src={coverPreviewUrl} alt="" className="w-full h-full object-cover" />
+              </div>
+            ) : (
+              <div className="w-12 h-12 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center shrink-0">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                  <circle cx="8.5" cy="8.5" r="1.5" />
+                  <polyline points="21 15 16 10 5 21" />
+                </svg>
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold truncate">
+                {state.coverFile ? state.coverFile.name : 'Capa da Música / Álbum (opcional)'}
+              </p>
+              <p className="text-[10px] text-white/40 truncate">
+                {coverPreviewUrl ? 'Capa extraída ou selecionada — clique para trocar' : 'Será extraída automaticamente se existir no ficheiro'}
+              </p>
+            </div>
           </div>
           <input
             ref={coverInputRef}
             type="file"
             accept="image/*"
             className="hidden"
-            onChange={(e) => setState((s) => ({ ...s, coverFile: e.target.files?.[0] || null }))}
+            onChange={(e) => setCoverWithPreview(e.target.files?.[0] || null)}
           />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

@@ -120,6 +120,7 @@ interface LazerStoreState {
   pinPost: (id: string) => Promise<boolean>;
   fetchComments: (postId: string) => Promise<void>;
   addComment: (postId: string, content: string, parentId?: string) => Promise<boolean>;
+  editComment: (postId: string, commentId: string, content: string) => Promise<boolean>;
   deleteComment: (postId: string, commentId: string) => Promise<boolean>;
   toggleCommentReaction: (postId: string, commentId: string) => Promise<{ liked: boolean; reactionCount: number } | null>;
   toggleReaction: (postId: string) => Promise<{ liked: boolean; reactionCount: number } | null>;
@@ -279,6 +280,7 @@ export const useLazerStore = create<LazerStoreState>((set, get) => ({
     set(state => ({
       feedPosts: state.feedPosts.filter(p => p.id !== id),
       userPosts: state.userPosts.filter(p => p.id !== id),
+      trendingDiscussions: state.trendingDiscussions.filter(p => p.id !== id),
     }));
     try {
       const res = await fetch(`${API}/api/v1/lazer/posts/${id}`, { method: 'DELETE', headers: authHeaders() });
@@ -298,6 +300,7 @@ export const useLazerStore = create<LazerStoreState>((set, get) => ({
         set(state => ({
           feedPosts: state.feedPosts.map(fp => fp.id === id ? { ...fp, ...p } : fp),
           userPosts: state.userPosts.map(fp => fp.id === id ? { ...fp, ...p } : fp),
+          trendingDiscussions: state.trendingDiscussions.map(fp => fp.id === id ? { ...fp, ...p } : fp),
         }));
         return true;
       }
@@ -365,6 +368,28 @@ export const useLazerStore = create<LazerStoreState>((set, get) => ({
   },
 
   // deleteComment decrements comment count → affects notif badge immediately
+  editComment: async (postId: string, commentId: string, content: string) => {
+    try {
+      const res = await fetch(`${API}/api/v1/lazer/comments/${commentId}`, {
+        method: 'PATCH',
+        headers: authHeaders(),
+        body: JSON.stringify({ content }),
+      });
+      if (res.ok) {
+        set(state => ({
+          comments: {
+            ...state.comments,
+            [postId]: (state.comments[postId] || []).map(c =>
+              c.id === commentId ? { ...c, content } : c
+            ),
+          },
+        }));
+        return true;
+      }
+      return false;
+    } catch { return false; }
+  },
+
   deleteComment: async (postId: string, commentId: string) => {
     set(state => ({
       comments: { ...state.comments, [postId]: (state.comments[postId] || []).filter(c => c.id !== commentId) },

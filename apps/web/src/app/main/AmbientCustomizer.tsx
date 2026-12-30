@@ -3,6 +3,12 @@
 import { useState, useRef } from 'react';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/store/auth.store';
+import {
+  getAmbientStorageKey,
+  saveAmbientMedia,
+  deleteAmbientMedia,
+  serializeAmbientSettings,
+} from '@/lib/ambientStorage';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -182,7 +188,8 @@ interface Props {
 }
 
 export default function AmbientCustomizer({ settings, onSettingsChange, onClose, hasBanner }: Props) {
-  const { updateUserProfile } = useAuthStore();
+  const { user, accessToken, updateUserProfile } = useAuthStore();
+  const userId = user?.id ?? null;
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [customAccent, setCustomAccent] = useState(settings.accent);
@@ -215,35 +222,93 @@ export default function AmbientCustomizer({ settings, onSettingsChange, onClose,
   const handleSave = async () => {
     setSaving(true);
     try {
+      const cleanAmbient = serializeAmbientSettings(settings);
       await api.patch('/users/me', {
-        nameColor: settings.accent, nameFont: settings.font,
-        themeMode: settings.mode, auroraTheme: settings.accent,
+        nameColor: settings.accent,
+        nameFont: settings.font,
+        themeMode: settings.mode,
+        auroraTheme: settings.accent,
+        ambientSettings: cleanAmbient,
       });
-      updateUserProfile({ nameColor: settings.accent, nameFont: settings.font });
-      localStorage.setItem('alpha_ambient', JSON.stringify(settings));
+      updateUserProfile({
+        nameColor: settings.accent,
+        nameFont: settings.font,
+        ambientSettings: cleanAmbient,
+      } as any);
+      localStorage.setItem(getAmbientStorageKey(userId), JSON.stringify(cleanAmbient));
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
     } catch (e) { console.error('Save error', e); }
     finally { setSaving(false); }
   };
 
-  // Upload: use createObjectURL directly — no API call needed (stored in localStorage)
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Upload para o servidor (persistido na base de dados + disco) com preview instantâneo
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const url = URL.createObjectURL(file);
-    const isVideo = file.type.startsWith('video/');
-    update({ wallpaperType: isVideo ? 'video' : 'image', wallpaperUrl: url });
-    // Reset input so same file can be selected again
     e.target.value = '';
+    const isVideo = file.type.startsWith('video/');
+    const wallpaperType: AmbientSettings['wallpaperType'] = isVideo ? 'video' : 'image';
+    const localPreview = URL.createObjectURL(file);
+    saveAmbientMedia('wallpaper', file, file.type, userId);
+    update({ wallpaperType, wallpaperUrl: localPreview });
+
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const token = accessToken || useAuthStore.getState().accessToken;
+      const res = await fetch(`${API_URL}/api/v1/users/me/ambient/wallpaper`, {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: fd,
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const serverUrl = json?.data?.wallpaperUrl;
+        if (serverUrl) {
+          const next = { ...settings, wallpaperType, wallpaperUrl: serverUrl };
+          onSettingsChange(next);
+          updateUserProfile({ ambientSettings: serializeAmbientSettings(next) } as any);
+          localStorage.setItem(getAmbientStorageKey(userId), JSON.stringify(serializeAmbientSettings(next)));
+          URL.revokeObjectURL(localPreview);
+        }
+      }
+    } catch (err) {
+      console.error('Erro ao enviar papel de parede:', err);
+    }
   };
 
-  const handleForegroundUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleForegroundUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const url = URL.createObjectURL(file);
-    update({ foregroundUrl: url });
     e.target.value = '';
+    const localPreview = URL.createObjectURL(file);
+    saveAmbientMedia('foreground', file, file.type, userId);
+    update({ foregroundUrl: localPreview });
+
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const token = accessToken || useAuthStore.getState().accessToken;
+      const res = await fetch(`${API_URL}/api/v1/users/me/ambient/foreground`, {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: fd,
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const serverUrl = json?.data?.foregroundUrl;
+        if (serverUrl) {
+          const next = { ...settings, foregroundUrl: serverUrl };
+          onSettingsChange(next);
+          updateUserProfile({ ambientSettings: serializeAmbientSettings(next) } as any);
+          localStorage.setItem(getAmbientStorageKey(userId), JSON.stringify(serializeAmbientSettings(next)));
+          URL.revokeObjectURL(localPreview);
+        }
+      }
+    } catch (err) {
+      console.error('Erro ao enviar foreground:', err);
+    }
   };
 
   const divider = <div style={{ height: 1, background: 'rgba(255,255,255,0.06)', margin: '18px 0' }} />;
@@ -432,7 +497,7 @@ export default function AmbientCustomizer({ settings, onSettingsChange, onClose,
                     ? <video src={settings.wallpaperUrl} muted loop autoPlay playsInline style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                     : <img src={settings.wallpaperUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                   }
-                  <button onClick={() => update({ wallpaperUrl: undefined })}
+                  <button onClick={() => { deleteAmbientMedia('wallpaper', userId); update({ wallpaperUrl: undefined }); }}
                     style={{ position: 'absolute', top: 6, right: 6, width: 22, height: 22, borderRadius: '50%', background: 'rgba(0,0,0,0.7)', border: 'none', color: '#fff', fontSize: 10, cursor: 'pointer' }}>✕</button>
                 </div>
               )}
@@ -512,7 +577,7 @@ export default function AmbientCustomizer({ settings, onSettingsChange, onClose,
               <>
                 <div style={{ marginTop: 8, borderRadius: 10, overflow: 'hidden', height: 90, position: 'relative', background: 'url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAMUlEQVQ4T2NkYNgGwEg9AMDKC0YDBwMHDHwAAX44AIBBGEA1hBAgT9AwGk0YjSYMQwAAe2sPAoE231gAAAAASUVORK5CYII=)' }}>
                   <img src={settings.foregroundUrl} alt="Foreground" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
-                  <button onClick={() => update({ foregroundUrl: undefined })}
+                  <button onClick={() => { deleteAmbientMedia('foreground', userId); update({ foregroundUrl: undefined }); }}
                     style={{ position: 'absolute', top: 6, right: 6, width: 22, height: 22, borderRadius: '50%', background: 'rgba(0,0,0,0.7)', border: 'none', color: '#fff', fontSize: 10, cursor: 'pointer' }}>✕</button>
                 </div>
                 {/* Padding Slider */}

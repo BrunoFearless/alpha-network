@@ -8,7 +8,16 @@ import {
   UploadedFile, UseInterceptors, BadRequestException,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { AlphaAIService, CreateAlphaAIDto, TrainingExample, KnowledgeEntry, TriggerWord } from './alpha-ai.service';
+import { AlphaAIService } from './alpha-ai.service';
+import {
+  CreateAlphaAIDtoClass,
+  UpdateAlphaAIDtoClass,
+  TrainingExampleDto,
+  KnowledgeEntryDto,
+  TriggerWordDto,
+  CreateMemoryDto,
+} from './dto/alpha-ai.dto';
+import { AlphaMemoryService } from './memory.service';
 import { UsersService } from '../../users/users.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -18,6 +27,7 @@ export class AlphaAIController {
   constructor(
     private readonly alphaAIService: AlphaAIService,
     private readonly usersService: UsersService,
+    private readonly memoryService: AlphaMemoryService,
   ) {}
 
   // ── Perfil pessoal ─────────────────────────────────────────────────────
@@ -34,7 +44,7 @@ export class AlphaAIController {
   @Post()
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.CREATED)
-  async createAI(@CurrentUser() user: { id: string }, @Body() dto: CreateAlphaAIDto) {
+  async createAI(@CurrentUser() user: { id: string }, @Body() dto: CreateAlphaAIDtoClass) {
     const ai = await this.alphaAIService.createAI(user.id, dto);
     return { success: true, data: ai };
   }
@@ -42,7 +52,7 @@ export class AlphaAIController {
   /** PATCH /api/v1/alpha/ai — Actualizar a minha IA */
   @Patch()
   @UseGuards(JwtAuthGuard)
-  async updateAI(@CurrentUser() user: { id: string }, @Body() dto: Partial<CreateAlphaAIDto>) {
+  async updateAI(@CurrentUser() user: { id: string }, @Body() dto: UpdateAlphaAIDtoClass) {
     const ai = await this.alphaAIService.updateAI(user.id, dto);
     return { success: true, data: ai };
   }
@@ -129,7 +139,7 @@ export class AlphaAIController {
   @Post('training')
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.CREATED)
-  async addTraining(@CurrentUser() user: { id: string }, @Body() dto: TrainingExample) {
+  async addTraining(@CurrentUser() user: { id: string }, @Body() dto: TrainingExampleDto) {
     const ai = await this.alphaAIService.addTrainingExample(user.id, dto);
     return { success: true, data: ai };
   }
@@ -142,7 +152,11 @@ export class AlphaAIController {
     @CurrentUser() user: { id: string },
     @Param('index') index: string,
   ) {
-    const ai = await this.alphaAIService.removeTrainingExample(user.id, parseInt(index, 10));
+    const parsed = Number(index);
+    if (!Number.isInteger(parsed) || parsed < 0) {
+      throw new BadRequestException('Índice inválido.');
+    }
+    const ai = await this.alphaAIService.removeTrainingExample(user.id, parsed);
     return { success: true, data: ai };
   }
 
@@ -152,7 +166,7 @@ export class AlphaAIController {
   @Post('knowledge')
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.CREATED)
-  async addKnowledge(@CurrentUser() user: { id: string }, @Body() dto: KnowledgeEntry) {
+  async addKnowledge(@CurrentUser() user: { id: string }, @Body() dto: KnowledgeEntryDto) {
     const ai = await this.alphaAIService.addKnowledgeEntry(user.id, dto);
     return { success: true, data: ai };
   }
@@ -165,7 +179,11 @@ export class AlphaAIController {
     @CurrentUser() user: { id: string },
     @Param('index') index: string,
   ) {
-    const ai = await this.alphaAIService.removeKnowledgeEntry(user.id, parseInt(index, 10));
+    const parsed = Number(index);
+    if (!Number.isInteger(parsed) || parsed < 0) {
+      throw new BadRequestException('Índice inválido.');
+    }
+    const ai = await this.alphaAIService.removeKnowledgeEntry(user.id, parsed);
     return { success: true, data: ai };
   }
 
@@ -175,7 +193,7 @@ export class AlphaAIController {
   @Post('triggers')
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.CREATED)
-  async addTrigger(@CurrentUser() user: { id: string }, @Body() dto: TriggerWord) {
+  async addTrigger(@CurrentUser() user: { id: string }, @Body() dto: TriggerWordDto) {
     const ai = await this.alphaAIService.addTriggerWord(user.id, dto);
     return { success: true, data: ai };
   }
@@ -185,7 +203,9 @@ export class AlphaAIController {
   /** GET /api/v1/alpha/ai/discover — Descobrir IAs públicas */
   @Get('discover')
   async discover(@Query('limit') limit?: string) {
-    const ais = await this.alphaAIService.discoverPublicAIs(limit ? parseInt(limit, 10) : 20);
+    const raw = limit ? parseInt(limit, 10) : 20;
+    const safeLimit = Number.isFinite(raw) ? Math.min(Math.max(raw, 1), 50) : 20;
+    const ais = await this.alphaAIService.discoverPublicAIs(safeLimit);
     return { success: true, data: ais };
   }
 
@@ -195,7 +215,9 @@ export class AlphaAIController {
   @Get('history')
   @UseGuards(JwtAuthGuard)
   async getHistory(@CurrentUser() user: { id: string }, @Query('limit') limit?: string) {
-    const history = await this.alphaAIService.getChatHistory(user.id, limit ? parseInt(limit, 10) : 50);
+    const raw = limit ? parseInt(limit, 10) : 50;
+    const safeLimit = Number.isFinite(raw) ? Math.min(Math.max(raw, 1), 100) : 50;
+    const history = await this.alphaAIService.getChatHistory(user.id, safeLimit);
     return { success: true, data: history };
   }
 
@@ -205,6 +227,52 @@ export class AlphaAIController {
   async clearHistory(@CurrentUser() user: { id: string }) {
     await this.alphaAIService.clearChatHistory(user.id);
     return { success: true, message: 'Histórico de chat limpo.' };
+  }
+
+  // ── Memórias persistentes (Fase 4) ────────────────────────────────────
+
+  /** GET /api/v1/alpha/ai/memories — Listar memórias da minha IA */
+  @Get('memories')
+  @UseGuards(JwtAuthGuard)
+  async listMemories(@CurrentUser() user: { id: string }) {
+    const ai = await this.alphaAIService.getMyAI(user.id);
+    if (!ai) return { success: true, data: [] };
+    const memories = await this.memoryService.listMemories(ai.id);
+    return { success: true, data: memories };
+  }
+
+  /** POST /api/v1/alpha/ai/memories — Adicionar memória manualmente */
+  @Post('memories')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.CREATED)
+  async addMemory(
+    @CurrentUser() user: { id: string },
+    @Body() body: CreateMemoryDto,
+  ) {
+    const ai = await this.alphaAIService.getMyAI(user.id);
+    if (!ai) throw new BadRequestException('Cria a tua IA primeiro.');
+    if (!body?.content?.trim()) throw new BadRequestException('Conteúdo da memória é obrigatório.');
+    const memory = await this.memoryService.saveMemory(
+      ai.id,
+      body.content.trim(),
+      body.type || 'fact',
+      body.importance ?? 3,
+    );
+    return { success: true, data: memory };
+  }
+
+  /** DELETE /api/v1/alpha/ai/memories/:id — Remover memória */
+  @Delete('memories/:id')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async deleteMemory(
+    @CurrentUser() user: { id: string },
+    @Param('id') memoryId: string,
+  ) {
+    const ai = await this.alphaAIService.getMyAI(user.id);
+    if (!ai) return { success: true, data: { count: 0 } };
+    const res = await this.memoryService.deleteMemory(ai.id, memoryId);
+    return { success: true, data: res };
   }
 
   /** GET /api/v1/alpha/ai/:botname — Perfil público de uma IA */

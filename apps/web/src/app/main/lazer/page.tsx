@@ -284,8 +284,8 @@ export default function LazerPage() {
       <div className="fixed inset-0 pointer-events-none z-0">
         <ThemeBg color={c} mode={themeMode} />
       </div>
-      {/* Sidebar (Estrutura) - Ocultada nos modos com sidebar própria (Music, Explore, Watch, Art, Messages, Community, Notifications e Friends) */}
-      {!['music', 'explore', 'watch', 'art', 'messages', 'community', 'notifications', 'friends'].includes(activeView) && (
+      {/* Sidebar (Estrutura) - Ocultada nos modos com sidebar própria (Profile, Music, Explore, Watch, Art, Messages, Community, Notifications e Friends) */}
+      {!['profile', 'music', 'explore', 'watch', 'art', 'messages', 'community', 'notifications', 'friends'].includes(activeView) && (
         <LazerSidebar
           activeView={activeView}
           setActiveView={handleSelectView}
@@ -302,7 +302,7 @@ export default function LazerPage() {
       <div
         ref={contentRef}
         className={`flex-1 animate-in fade-in duration-300 relative h-[100dvh] overflow-hidden p-0 sm:p-1 md:py-4 md:pr-4 ${
-          ['music', 'explore', 'watch', 'art', 'messages', 'community', 'notifications', 'friends'].includes(activeView) ? 'md:pl-4 lg:pl-5' : 'md:pl-0 lg:pl-0'
+          ['profile', 'music', 'explore', 'watch', 'art', 'messages', 'community', 'notifications', 'friends'].includes(activeView) ? 'md:pl-4 lg:pl-5' : 'md:pl-0 lg:pl-0'
         } lg:py-5 lg:pr-5 pb-20 md:pb-4 lg:pb-5 flex flex-col`}
         style={{ overscrollBehavior: 'none' }}
       >
@@ -318,6 +318,7 @@ export default function LazerPage() {
           <LazerProfileView
             user={myProfileData}
             isOwnProfile={true}
+            onClose={() => setActiveView('feed')}
             onEdit={() => setIsEditing(true)}
             viewingUserId={authUser?.id}
             onProfileClick={navigateToProfile}
@@ -379,6 +380,7 @@ export default function LazerPage() {
           <LazerMessagesView
             onClose={() => setActiveView('feed')}
             onSelectView={handleSelectView}
+            onProfileClick={navigateToProfile}
             themeColor={c}
             themeMode={themeMode}
             userAvatar={authUser?.profile?.avatarUrl ? resolveUrl(authUser.profile.avatarUrl) : undefined}
@@ -416,11 +418,11 @@ export default function LazerPage() {
           />
         )}
 
-        {/* Modal do perfil de outro utilizador (respeita a sidebar e a borda principal) */}
+        {/* Full-screen overlay modal for viewing another user's profile */}
         {modalProfileUserId && (
           <div
             onClick={() => setModalProfileUserId(null)}
-            className="absolute inset-0 z-40 p-0 sm:p-1 md:py-4 md:pr-4 md:pl-0 lg:py-5 lg:pr-5 lg:pl-0 pb-20 md:pb-4 lg:pb-5 flex flex-col animate-in fade-in duration-300 pointer-events-auto"
+            className="fixed inset-0 z-50 bg-[#09090b] p-0 sm:p-1 md:p-4 lg:p-5 flex flex-col animate-in fade-in duration-200 pointer-events-auto"
           >
             <div className="w-full h-full flex flex-col" onClick={(e) => e.stopPropagation()}>
               <UserProfileModal

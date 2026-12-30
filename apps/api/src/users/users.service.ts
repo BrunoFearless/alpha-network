@@ -89,6 +89,7 @@ export class UsersService {
     status?: string;
     tags?: string;
     lazerData?: any;
+    ambientSettings?: any;
   }) {
     return this.prisma.profile.update({
       where: { userId },
@@ -106,13 +107,14 @@ export class UsersService {
         ...(data.status !== undefined && { status: data.status }),
         ...(data.tags !== undefined && { tags: data.tags }),
         ...(data.lazerData !== undefined && { lazerData: data.lazerData }),
+        ...(data.ambientSettings !== undefined && { ambientSettings: data.ambientSettings }),
       },
     });
   }
 
   async saveUserUpload(
     userId: string,
-    type: 'avatar' | 'banner' | 'persona' | 'bgImage' | 'ai-avatar' | 'ai-banner',
+    type: 'avatar' | 'banner' | 'persona' | 'bgImage' | 'ambient-wallpaper' | 'ambient-foreground' | 'ai-avatar' | 'ai-banner',
     file: Express.Multer.File,
   ): Promise<string> {
     const dir = join(process.cwd(), 'uploads', 'users', userId, type);

@@ -140,8 +140,8 @@ export function UserProfileModal({
 
   return (
     <div className="relative w-full h-full flex flex-col">
-      {/* ── Background: O MESMO FUNDO QUE O MEU, MAS COM AS CORES DA OUTRA PESSOA (SEM ESCURECIMENTO) ── */}
-      <div className="absolute inset-0 pointer-events-none z-0 overflow-hidden rounded-none md:rounded-[3rem]">
+      {/* ── Background Global com as cores do utilizador visitado ── */}
+      <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden">
         <ThemeBg
           color={activeColor}
           mode={themeMode}
@@ -150,19 +150,27 @@ export function UserProfileModal({
       </div>
 
       {loading ? (
-        <div className="w-full flex-1 flex flex-col items-center justify-center gap-4 py-20 rounded-none md:rounded-[3rem] border-0 md:border md:border-white/[0.08] glass-panel-dark relative z-10">
+        <div className="w-full flex-1 flex flex-col items-center justify-center gap-4 py-20 rounded-none md:rounded-[3rem] border-0 md:border border-white/20 liquid-glass-shell relative z-10">
           <div
             className="w-10 h-10 rounded-full border-2 border-t-transparent animate-spin"
             style={{ borderColor: `${activeColor} transparent ${activeColor} ${activeColor}` }}
           />
           <p className="text-xs font-black uppercase tracking-widest text-white/60">A carregar perfil...</p>
+          <button
+            type="button"
+            onClick={onClose}
+            className="mt-2 px-4 py-1.5 rounded-full text-[11px] font-bold text-white/70 hover:text-white bg-white/10 hover:bg-white/15 border border-white/15 cursor-pointer transition-all"
+          >
+            Cancelar
+          </button>
         </div>
       ) : !profileData ? (
-        <div className="w-full flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center rounded-none md:rounded-[3rem] border-0 md:border md:border-white/[0.08] glass-panel-dark relative z-10">
+        <div className="w-full flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center rounded-none md:rounded-[3rem] border-0 md:border border-white/20 liquid-glass-shell relative z-10">
           <p className="text-sm font-bold text-white/80">Não foi possível carregar o perfil deste utilizador.</p>
           <button
+            type="button"
             onClick={onClose}
-            className="px-5 py-2 rounded-xl text-xs font-black uppercase tracking-wider text-white cursor-pointer"
+            className="px-5 py-2 rounded-full text-xs font-black uppercase tracking-wider text-white cursor-pointer"
             style={{ background: activeColor }}
           >
             Voltar
